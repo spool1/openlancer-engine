@@ -57,8 +57,9 @@ public class BusyBaseDockTests
         private readonly bool physics;
 
         // With physics, the world has a physics world, so that PilotedShip can give its ship a physics body. The
-        // stations then also have the dock information for the dock order of the autopilot.
-        public Station(bool physics = false)
+        // stations then also have the dock information for the dock order of the autopilot. With ring, the first dock
+        // bay of the station is a docking ring.
+        public Station(bool physics = false, bool ring = false)
         {
             this.physics = physics;
             var data = new MockData();
@@ -74,7 +75,7 @@ public class BusyBaseDockTests
                 .SetValue(serverWorld, new HashSet<GameObject>());
             world.Server = serverWorld;
 
-            Object = Dockable("ol_station", Vector3.Zero, BayX.Length);
+            Object = Dockable("ol_station", Vector3.Zero, BayX.Length, ring);
             Dock = Object.GetComponent<SDockableComponent>()!;
             Target = Dockable("ol_target", new Vector3(0, 0, 5000), 1);
         }
@@ -87,7 +88,7 @@ public class BusyBaseDockTests
 
         public GameObject Target { get; }
 
-        private GameObject Dockable(string nickname, Vector3 position, int bays)
+        private GameObject Dockable(string nickname, Vector3 position, int bays, bool ring = false)
         {
             var root = new RigidModelPart { Name = "Root" };
             var spheres = new List<DockSphere>();
@@ -106,7 +107,8 @@ public class BusyBaseDockTests
 
                 spheres.Add(new DockSphere
                 {
-                    Type = DockSphereType.berth, Hardpoint = $"HpDockMount{letter}", Radius = 4,
+                    Type = ring && i == 0 ? DockSphereType.ring : DockSphereType.berth,
+                    Hardpoint = $"HpDockMount{letter}", Radius = 4,
                     Script = $"Sc_open dock{i + 1}"
                 });
             }
@@ -184,7 +186,8 @@ public class BusyBaseDockTests
 
         // A ship of a client with a physics body, the steering and the autopilot. The tests read the throttle and the
         // turn of its dock order. The obstacle avoidance is off, because it reads the physics world.
-        public (AutopilotComponent Autopilot, ShipSteeringComponent Steering) PilotedShip(Vector3 position)
+        public (AutopilotComponent Autopilot, ShipSteeringComponent Steering) PilotedShip(Vector3 position,
+            Quaternion? orientation = null)
         {
             var ship = new GameObject { Nickname = "ol_pilot" };
             var body = new PhysicsComponent(ship) { SphereRadius = 10 };
@@ -195,8 +198,8 @@ public class BusyBaseDockTests
             var steering = new ShipSteeringComponent(ship);
             ship.AddComponent(steering);
             Add(ship);
-            // The ship faces -Z, to the front of the dock bays.
-            ship.SetTransform(new Transform3D(position, Quaternion.Identity));
+            // Without an orientation, the ship faces -Z, to the front of the dock bays.
+            ship.SetTransform(new Transform3D(position, orientation ?? Quaternion.Identity));
             return (autopilot, steering);
         }
 
@@ -371,6 +374,148 @@ public class BusyBaseDockTests
         autopilot.Update(Step, station.World);
         Assert.True(steering.InThrottle > 0);
         Assert.Equal(AutopilotBehaviors.Dock, autopilot.CurrentBehavior);
+    }
+
+    // The autopilot does not avoid its dock target (OL-0083). Before, a ship that flew straight to a dock bay on the
+    // far side of the station came to the hull, and it stayed there. A boot of OpenLancer Play at Li01_13 showed it
+    // when the server gave the second dock bay. The station of the next tests is at the origin, and the dock bay faces
+    // -Z.
+    private static readonly Vector3 Center = Vector3.Zero;
+    private static readonly Vector3 OuterPoint = new(0, 0, -300);
+    private static readonly Vector3 InnerPoint = new(0, 0, -140);
+
+    [Theory]
+    [InlineData(0, 0, -3000)]
+    [InlineData(0, 0, -400)]
+    [InlineData(3000, 0, 0)]
+    [InlineData(600, 0, -600)]
+    public void AShipInFrontOfTheDockBayFliesStraightToTheOuterPoint(float x, float y, float z)
+    {
+        Assert.False(DockBehavior.TryGetDetourPoint(new Vector3(x, y, z), Center, OuterPoint, out var point));
+        Assert.Equal(OuterPoint, point);
+    }
+
+    [Fact]
+    public void AShipAtTheHullOnTheFarSideFliesAroundTheStation()
+    {
+        var ship = new Vector3(0, -15, 95);
+
+        Assert.True(DockBehavior.TryGetDetourPoint(ship, Center, OuterPoint, out var point));
+
+        // The point is 300 units beyond the outer point of the dock path, and 45 degrees around the station from the
+        // ship.
+        Assert.Equal(600, Vector3.Distance(point, Center), 1);
+        var turn = MathF.Acos(Vector3.Dot(Vector3.Normalize(ship), Vector3.Normalize(point))) * 180 / MathF.PI;
+        Assert.Equal(45, turn, 1);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 3000)]
+    [InlineData(0, 0, 95)]
+    [InlineData(-200, 300, 400)]
+    public void AFlightAroundTheStationComesToTheFrontOfTheDockBay(float x, float y, float z)
+    {
+        var ship = new Vector3(x, y, z);
+        var steps = 0;
+        while (DockBehavior.TryGetDetourPoint(ship, Center, OuterPoint, out var point))
+        {
+            Assert.True(Vector3.Distance(point, Center) >= 599, $"Step {steps} goes near the station.");
+            ship = point;
+            Assert.True(++steps <= 4, "The flight around the station does not end.");
+        }
+
+        Assert.True(steps > 0);
+        Assert.True(Vector3.Dot(ship, OuterPoint) > 0, "The flight ends on the far side of the station.");
+
+        // Then the ship flies to the line of the dock path, 300 units out, and from there to the outer point.
+        Assert.True(DockBehavior.TryGetAlignPoint(ship, OuterPoint, InnerPoint, out var align));
+        Assert.Equal(new Vector3(0, 0, -600), align);
+        Assert.False(DockBehavior.TryGetDetourPoint(align, Center, OuterPoint, out _));
+        Assert.False(DockBehavior.TryGetAlignPoint(align, OuterPoint, InnerPoint, out _));
+    }
+
+    // A ship that comes to the outer point from the side hit the walls of the dock bay. A ship on the line of the dock
+    // path, or near it, flies straight to the outer point. So does a ship that is nearer than 100 units to the outer
+    // point, because there a small side offset is a large angle.
+    [Theory]
+    [InlineData(0, 0, -3000, false)]
+    [InlineData(400, 0, -3000, false)]
+    [InlineData(0, 20, -400, false)]
+    [InlineData(300, 0, -400, true)]
+    [InlineData(-600, -100, -500, true)]
+    [InlineData(40, 0, -350, false)]
+    public void AShipFromTheSideFliesToTheLineOfTheDockPathFirst(float x, float y, float z, bool align)
+    {
+        Assert.Equal(align, DockBehavior.TryGetAlignPoint(new Vector3(x, y, z), OuterPoint, InnerPoint, out var point));
+        Assert.Equal(align ? new Vector3(0, 0, -600) : OuterPoint, point);
+    }
+
+    // Gets the turn of the dock order of a ship at the test station. It also gets the turns of goto orders of other
+    // ships at the same place. One goto order flies to the outer point of the first dock bay, the other to the point.
+    // The ships face the outer point, so the turn to the outer point is zero.
+    private static (float ToOuter, float ToPoint, float Dock) DockTurn(bool ring, bool waiting, Vector3 position,
+        Vector3 point)
+    {
+        using var station = new Station(physics: true, ring: ring);
+        var outer = new Vector3(BayX[0], 0, OuterZ);
+        var face = Vector3.Normalize(outer - position);
+        var orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-face.X, -face.Z));
+
+        float TurnTo(Vector3 target)
+        {
+            var (pilot, _) = station.PilotedShip(position, orientation);
+            pilot.GotoVec(target, GotoKind.GotoNoCruise);
+            pilot.Update(Step, station.World);
+            return pilot.OutYaw;
+        }
+
+        var toOuter = TurnTo(outer);
+        var toPoint = TurnTo(point);
+        Assert.True(MathF.Abs(toOuter - toPoint) > 0.5f);
+
+        var (autopilot, _) = station.PilotedShip(position, orientation);
+        autopilot.StartDock(station.Object, GotoKind.GotoNoCruise);
+        if (waiting)
+        {
+            Assert.True(autopilot.SetDockBay(station.Object, -1, true));
+        }
+
+        autopilot.Update(Step, station.World);
+        Assert.Equal(AutopilotBehaviors.Dock, autopilot.CurrentBehavior);
+        return (toOuter, toPoint, autopilot.OutYaw);
+    }
+
+    // A ship on the far side of the station flies around the station to the dock bay of a base. A ship that waits for
+    // a dock bay of a base also flies around the station. A docking ring has no flight around the station.
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    public void TheDockOrderFliesAroundTheStationOnlyToTheDockBayOfABase(bool ring, bool waiting, bool around)
+    {
+        var position = new Vector3(BayX[0], 0, -1500);
+        var outer = new Vector3(BayX[0], 0, OuterZ);
+        Assert.True(DockBehavior.TryGetDetourPoint(position, Vector3.Zero, outer, out var detour));
+
+        var turn = DockTurn(ring, waiting, position, detour);
+
+        Assert.Equal(around ? turn.ToPoint : turn.ToOuter, turn.Dock, 3);
+    }
+
+    // A ship in front of the station but far off the line of the dock path flies to the line of the dock path first.
+    [Fact]
+    public void TheDockOrderOfAShipFromTheSideFliesToTheLineOfTheDockPath()
+    {
+        var position = new Vector3(500, 0, 400);
+        var outer = new Vector3(BayX[0], 0, OuterZ);
+        var inner = new Vector3(BayX[0], 0, InnerZ);
+        Assert.False(DockBehavior.TryGetDetourPoint(position, Vector3.Zero, outer, out _));
+        Assert.True(DockBehavior.TryGetAlignPoint(position, outer, inner, out var align));
+
+        var turn = DockTurn(false, false, position, align);
+
+        Assert.Equal(turn.ToPoint, turn.Dock, 3);
     }
 
     [Fact]

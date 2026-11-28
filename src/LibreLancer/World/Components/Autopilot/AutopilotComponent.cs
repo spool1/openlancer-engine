@@ -273,6 +273,17 @@ namespace LibreLancer.World.Components
         // ship. So the waiting ship stays out of that range, and out of the way of a ship that launches.
         private const float HoldRange = 300;
 
+        // OL-0083: a ship on the far side of its dock target flies around the target. It flies this distance beyond the
+        // outer point of the dock path, and it turns this angle around the target in each step.
+        private const float DetourRange = 300;
+        private const float DetourStep = MathF.PI / 4;
+
+        // OL-0083: a ship that is more than AlignAngle off the line of the dock path flies first to the point
+        // DetourRange out on that line. Near the outer point, a small side offset is a large angle. So within
+        // AlignRange of the outer point, the ship flies on to the outer point.
+        private const float AlignAngle = MathF.PI / 12;
+        private const float AlignRange = 100;
+
         private int dockIndex = index;
         private bool waitingForBay;
         private int lastTargetHp = 0;
@@ -456,7 +467,129 @@ namespace LibreLancer.World.Components
             }
 
             var outerPoint = (outer.Transform * TargetObject!.Transform).Position;
+            if (FliesAroundTarget(dock) && FlyAroundTarget(outerPoint, null, control, input, time, world))
+            {
+                return;
+            }
+
             MoveToPoint(time, outerPoint, 0, HoldRange, 1f, true, control, input, world, false);
+        }
+
+        // OL-0083: the flight around the target applies to the dock bays of a base. It does not apply to a docking
+        // ring, a trade lane or a jump gate.
+        private bool FliesAroundTarget(DockInfoComponent dock) =>
+            dock.Action.Kind == DockKinds.Base && !IsDockingRingIndex(dock, dockIndex);
+
+        // OL-0083: the obstacle avoidance of the autopilot does not avoid the dock target itself. So a ship that flew
+        // straight to a dock bay on the far side of the target came to the hull, and it stayed there. When the straight
+        // line to the outer point passes through the target, the ship flies around the target first. With the inner
+        // point, a ship that comes from the side then flies to a point on the line of the dock path. So it comes to the
+        // outer point along the dock path, and it does not hit the walls of the dock bay.
+        private bool FlyAroundTarget(
+            Vector3 outerPoint,
+            Vector3? innerPoint,
+            ShipSteeringComponent control,
+            ShipInputComponent? input,
+            double time,
+            GameWorld world)
+        {
+            var ship = Parent.PhysicsComponent!.Body!.Position;
+            var center = TargetObject!.Transform.Position;
+            if (!TryGetDetourPoint(ship, center, outerPoint, out var detour) &&
+                (innerPoint is not { } inner || !TryGetAlignPoint(ship, outerPoint, inner, out detour)))
+            {
+                return false;
+            }
+
+            if (Vector3.Distance(ship, center) < 2 * (Vector3.Distance(outerPoint, center) + DetourRange))
+            {
+                control.Cruise = false;
+            }
+
+            MoveToPoint(time, detour, 0, 0, 1f, false, control, input, world, false);
+            return true;
+        }
+
+        private Vector3? InnerPoint(DockInfoComponent dock)
+        {
+            var inner = GetTargetHardpoint(dock, false, 1, dockIndex);
+            var outer = GetTargetHardpoint(dock, false, 0, dockIndex);
+            return inner == null || inner == outer ? null : (inner.Transform * TargetObject!.Transform).Position;
+        }
+
+        /// <summary>
+        /// Gets the point <see cref="DetourRange"/> out on the line of the dock path (OL-0083). The result is true
+        /// when the ship is more than <see cref="AlignAngle"/> off that line, seen from the outer point. The ship must
+        /// also be farther than <see cref="AlignRange"/> from the outer point.
+        /// </summary>
+        internal static bool TryGetAlignPoint(Vector3 ship, Vector3 outerPoint, Vector3 innerPoint, out Vector3 align)
+        {
+            align = outerPoint;
+            var axis = outerPoint - innerPoint;
+            var toShip = ship - outerPoint;
+            if (axis.LengthSquared() < 1 || toShip.LengthSquared() < AlignRange * AlignRange)
+            {
+                return false;
+            }
+
+            axis = Vector3.Normalize(axis);
+            if (Vector3.Dot(Vector3.Normalize(toShip), axis) >= MathF.Cos(AlignAngle))
+            {
+                return false;
+            }
+
+            align = outerPoint + axis * DetourRange;
+            return true;
+        }
+
+        /// <summary>
+        /// Gets the next point of a flight around the dock target (OL-0083). The result is true when the straight line
+        /// from the ship to the outer point of the dock path passes through the target. The target counts as a sphere
+        /// around its center through the outer point. The point is <see cref="DetourRange"/> beyond that sphere, and
+        /// it is <see cref="DetourStep"/> (or less) around the center from the ship toward the outer point.
+        /// </summary>
+        internal static bool TryGetDetourPoint(Vector3 ship, Vector3 center, Vector3 outerPoint, out Vector3 detour)
+        {
+            detour = outerPoint;
+            var outerDistance = Vector3.Distance(outerPoint, center);
+            var line = outerPoint - ship;
+            var lineLength = line.Length();
+            if (outerDistance < 1 || lineLength < 1)
+            {
+                return false;
+            }
+
+            // The nearest point of the line to the center. When it is the outer point itself, the line stays out of the
+            // sphere.
+            var t = Math.Clamp(Vector3.Dot(center - ship, line) / (lineLength * lineLength), 0, 1);
+            var nearest = ship + line * t;
+            if (Vector3.Distance(nearest, center) >= outerDistance * 0.95f)
+            {
+                return false;
+            }
+
+            var from = ship - center;
+            var to = outerPoint - center;
+            if (from.LengthSquared() < 1)
+            {
+                return false;
+            }
+
+            from = Vector3.Normalize(from);
+            to = Vector3.Normalize(to);
+            var angle = MathF.Acos(Math.Clamp(Vector3.Dot(from, to), -1, 1));
+            var side = to - from * Vector3.Dot(from, to);
+            if (side.LengthSquared() < 0.0025f)
+            {
+                // The ship is in line with the center and the outer point. Any side works.
+                side = Vector3.Cross(from, MathF.Abs(from.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX);
+            }
+
+            side = Vector3.Normalize(side);
+            var step = MathF.Min(angle, DetourStep);
+            var direction = from * MathF.Cos(step) + side * MathF.Sin(step);
+            detour = center + direction * (outerDistance + DetourRange);
+            return true;
         }
 
         public override bool Update(ShipSteeringComponent control, ShipInputComponent? input, double time, GameWorld world)
@@ -502,6 +635,13 @@ namespace LibreLancer.World.Components
                     ? hp.TransformNoRotate
                     : hp.Transform) * TargetObject!.Transform).Position;
             var isDockingRing = IsDockingRingIndex(dock, dockIndex);
+
+            if (lastTargetHp == 0 &&
+                FliesAroundTarget(dock) &&
+                FlyAroundTarget(targetPoint, InnerPoint(dock), control, input, time, world))
+            {
+                return false; // not finished
+            }
 
             var d2 = (targetPoint - Parent.PhysicsComponent!.Body!.Position).Length();
 
