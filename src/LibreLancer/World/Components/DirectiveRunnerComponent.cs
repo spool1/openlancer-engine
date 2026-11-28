@@ -44,6 +44,12 @@ public class DirectiveRunnerComponent(GameObject parent) : GameComponent(parent)
 
     public override void Update(double time, GameWorld world)
     {
+        // OL-0082: the orders of the list wait while the ship flies its launch from a dock bay, as in retail. The
+        // autopilot keeps the order that the list started, and starts it when the launch flight ends. During the launch,
+        // the autopilot thus does not show the order, and a dock order would go on to the next order at once.
+        if (Parent.TryGetComponent<AutopilotComponent>(out var ap) && ap.Launching)
+            return;
+
         if (CheckDirective())
         {
             UpdateDirective(currentDirectives![index], world, time);

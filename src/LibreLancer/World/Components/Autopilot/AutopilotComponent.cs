@@ -262,12 +262,19 @@ namespace LibreLancer.World.Components
 
     internal sealed class DockBehavior(
         AutopilotComponent c,
-        int dockIndex,
+        int index,
         string? selectedTradelaneHardpoint) : AutopilotBehavior(c)
     {
         public override AutopilotBehaviors Behavior => AutopilotBehaviors.Dock;
         public override bool DockCameraActive => ringDocking;
 
+        // OL-0082: a ship that waits for a dock bay stops this far from the outer point of the dock path. The server
+        // opens a door when a docking ship comes near its dock path. The limit is 100 units plus the radius of the
+        // ship. So the waiting ship stays out of that range, and out of the way of a ship that launches.
+        private const float HoldRange = 300;
+
+        private int dockIndex = index;
+        private bool waitingForBay;
         private int lastTargetHp = 0;
         private bool ringDocking = false;
         private double ringDockTime = 0;
@@ -400,14 +407,56 @@ namespace LibreLancer.World.Components
             SetThrottle(1, control, input);
         }
 
+        public int Index => dockIndex;
+
+        public bool WaitingForBay => waitingForBay;
+
+        public bool DocksWith(GameObject target) => TargetObject == target;
+
+        // OL-0082: the server gave this dock bay, or the request waits in the dock queue. A new dock bay starts its dock
+        // path from the outer point.
+        public void SetBay(int bay, bool waiting)
+        {
+            waitingForBay = waiting;
+            if (waiting || bay != dockIndex)
+            {
+                lastTargetHp = 0;
+            }
+
+            if (!waiting)
+            {
+                dockIndex = bay;
+            }
+        }
+
         public override void ImGuiDebug()
         {
             if (Dockable(out var docking))
             {
                 ImGui.Text($"Docking with: {docking?.Parent}");
                 var hp = GetTargetHardpoint(docking!, false, lastTargetHp, dockIndex);
-                ImGui.Text($"Target hardpoint: {hp?.Name}");
+                ImGui.Text(waitingForBay ? "Waiting for a dock bay" : $"Target hardpoint: {hp?.Name}");
             }
+        }
+
+        // OL-0082: while the request waits in the dock queue, the ship flies toward the outer point of the dock path.
+        // It stops HoldRange from that point. A ship that is nearer stops where it is.
+        private void HoldOutsideDockPath(
+            DockInfoComponent dock,
+            ShipSteeringComponent control,
+            ShipInputComponent? input,
+            double time,
+            GameWorld world)
+        {
+            var outer = GetTargetHardpoint(dock, false, 0, dockIndex);
+            if (outer == null)
+            {
+                SetThrottle(0, control, input);
+                return;
+            }
+
+            var outerPoint = (outer.Transform * TargetObject!.Transform).Position;
+            MoveToPoint(time, outerPoint, 0, HoldRange, 1f, true, control, input, world, false);
         }
 
         public override bool Update(ShipSteeringComponent control, ShipInputComponent? input, double time, GameWorld world)
@@ -426,6 +475,12 @@ namespace LibreLancer.World.Components
 
             var dock = docking!;
             var isTradelane = dock.Action.Kind == DockKinds.Tradelane;
+            if (waitingForBay && !isTradelane)
+            {
+                HoldOutsideDockPath(dock, control, input, time, world);
+                return false; // wait for the server to give a dock bay
+            }
+
             var hp = isTradelane && tradelaneHardpoint != null
                 ? TargetObject!.GetHardpoint(tradelaneHardpoint)
                 : GetTargetHardpoint(dock, false, lastTargetHp, dockIndex);
@@ -972,12 +1027,31 @@ namespace LibreLancer.World.Components
     public class AutopilotComponent : GameComponent
     {
         private AutopilotBehavior? instance;
+
+        // OL-0082: retail puts the launch from a dock bay in front of the other orders of a ship. The other orders start
+        // when the launch ends. Before, an order that came during the launch replaced the launch flight at once. The
+        // space population gives a ship its first order in the same tick as its launch. So the ship turned to its target
+        // inside the base, stayed there, and its dock bay stayed busy. Now an order that comes during the launch flight
+        // waits here, and it starts when the launch flight ends. A later order replaces a waiting order.
+        private (AutopilotBehavior Behavior, Action? Start)? nextOrder;
+
         public bool LocalPlayer = false;
         internal bool AvoidanceEnabled { get; set; } = true;
         internal StrafeControls AutopilotStrafe { get; private set; } = StrafeControls.None;
 
         public AutopilotBehaviors CurrentBehavior
             => instance?.Behavior ?? AutopilotBehaviors.None;
+
+        /// <summary>The ship flies its launch from a dock bay. Other orders wait until the launch flight ends.</summary>
+        public bool Launching => instance is UndockBehavior;
+
+        private DockBehavior? Docking => instance as DockBehavior ?? nextOrder?.Behavior as DockBehavior;
+
+        /// <summary>The dock bay that the dock order flies to, or -1 without a dock order.</summary>
+        public int DockIndex => Docking?.Index ?? -1;
+
+        /// <summary>The dock request waits in the dock queue of the target, and the ship holds outside the dock path.</summary>
+        public bool WaitingForDockBay => Docking?.WaitingForBay ?? false;
 
         public bool DockCameraActive => instance?.DockCameraActive ?? false;
         internal float ReferenceSpeedFactor => instance is GotoBehavior gotoBehavior
@@ -1017,10 +1091,24 @@ namespace LibreLancer.World.Components
             instance?.ImGuiDebug();
         }
 
+        // OL-0082: during the launch flight, the order waits and starts when the launch flight ends.
+        private void Run(AutopilotBehavior behavior, Action? start = null)
+        {
+            if (Launching)
+            {
+                nextOrder = (behavior, start);
+                return;
+            }
+
+            start?.Invoke();
+            SetInstance(behavior);
+        }
+
         public void GotoVec(Vector3 vec, GotoKind kind, float maxThrottle = 1, float gotoRange = 40, bool shouldStopAtTarget = true)
         {
-            SetInstance(new GotoBehavior(this));
-            instance?.Start(kind, vec, maxThrottle, gotoRange, shouldStopAtTarget);
+            var behavior = new GotoBehavior(this);
+            behavior.Start(kind, vec, maxThrottle, gotoRange, shouldStopAtTarget);
+            Run(behavior);
         }
 
         internal void GotoVec(Vector3 vec, GotoKind kind, float maxThrottle, float gotoRange,
@@ -1032,17 +1120,28 @@ namespace LibreLancer.World.Components
             behavior.Start(kind, vec, maxThrottle, gotoRange, shouldStopAtTarget);
             behavior.SetCruiseSpeedReference(cruiseSpeedReferenceNickname, cruiseSpeedFullDistance,
                 cruiseSpeedZeroDistance, cruiseSpeedUnknown);
-            SetInstance(behavior);
+            Run(behavior);
         }
 
         public void GotoObject(GameObject obj, GotoKind kind, float maxThrottle = 1, float gotoRange = 40, bool shouldStopAtTarget = true)
         {
-            SetInstance(new GotoBehavior(this));
-            instance?.Start(kind, obj, maxThrottle, gotoRange, shouldStopAtTarget);
+            var behavior = new GotoBehavior(this);
+            behavior.Start(kind, obj, maxThrottle, gotoRange, shouldStopAtTarget);
+            Run(behavior);
         }
 
+        /// <summary>
+        /// Stops the current order. During the launch flight, only the waiting order stops, and the launch flight goes on
+        /// (OL-0082).
+        /// </summary>
         public void Cancel()
         {
+            nextOrder = null;
+            if (Launching)
+            {
+                return;
+            }
+
             SetInstance(null);
             SetAutopilotStrafe(StrafeControls.None, Vector2.Zero);
         }
@@ -1053,8 +1152,26 @@ namespace LibreLancer.World.Components
             int dockIndex = 0,
             string? tradelaneHardpoint = null)
         {
-            SetInstance(new DockBehavior(this, dockIndex, tradelaneHardpoint));
-            instance?.Start(kind, target, 1, 40);
+            var behavior = new DockBehavior(this, dockIndex, tradelaneHardpoint);
+            behavior.Start(kind, target, 1, 40);
+            Run(behavior);
+        }
+
+        /// <summary>
+        /// Sets the answer of the server to the dock request of the player (OL-0082). The answer is the dock bay that the
+        /// server gave. When the request waits in the dock queue, <paramref name="waiting"/> is true. A dock order with
+        /// the target then holds outside the dock path. Without a dock order with the target, the answer changes
+        /// nothing, and the result is false.
+        /// </summary>
+        public bool SetDockBay(GameObject target, int index, bool waiting)
+        {
+            if (Docking is not { } dock || !dock.DocksWith(target))
+            {
+                return false;
+            }
+
+            dock.SetBay(index, waiting);
+            return true;
         }
 
         public void Undock(GameObject target, int index)
@@ -1080,26 +1197,28 @@ namespace LibreLancer.World.Components
 
         public void StartFormation()
         {
-            if (Parent.TryGetComponent<ShipPhysicsComponent>(out var physics))
+            var behavior = new FormationBehavior(this);
+            behavior.Start(GotoKind.Goto, Vector3.Zero, 1, 10);
+            Run(behavior, () =>
             {
-                physics.StopCruise();
-            }
+                if (Parent.TryGetComponent<ShipPhysicsComponent>(out var physics))
+                {
+                    physics.StopCruise();
+                }
 
-            if (Parent.TryGetComponent<ShipSteeringComponent>(out var steering))
-            {
-                steering.Cruise = false;
-                steering.CruiseSpeedOffset = 0;
-                steering.InThrottle = 1;
-            }
+                if (Parent.TryGetComponent<ShipSteeringComponent>(out var steering))
+                {
+                    steering.Cruise = false;
+                    steering.CruiseSpeedOffset = 0;
+                    steering.InThrottle = 1;
+                }
 
-            if (Parent.TryGetComponent<ShipInputComponent>(out var input))
-            {
-                input.AutopilotThrottle = 1;
-                input.InFormation = true;
-            }
-
-            SetInstance(new FormationBehavior(this));
-            instance?.Start(GotoKind.Goto, Vector3.Zero, 1, 10);
+                if (Parent.TryGetComponent<ShipInputComponent>(out var input))
+                {
+                    input.AutopilotThrottle = 1;
+                    input.InFormation = true;
+                }
+            });
         }
 
         public override void Update(double time, GameWorld world)
@@ -1128,8 +1247,19 @@ namespace LibreLancer.World.Components
 
             if (instance.Update(control, input, time, world))
             {
-                SetInstance(null);
                 SetAutopilotStrafe(StrafeControls.None, Vector2.Zero);
+                // OL-0082: the order that waited for the end of the launch flight starts now.
+                var next = nextOrder;
+                nextOrder = null;
+                if (next is { } order)
+                {
+                    order.Start?.Invoke();
+                    SetInstance(order.Behavior);
+                }
+                else
+                {
+                    SetInstance(null);
+                }
             }
         }
 

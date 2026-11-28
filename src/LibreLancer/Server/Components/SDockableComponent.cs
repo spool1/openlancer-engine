@@ -88,6 +88,12 @@ namespace LibreLancer.Server.Components
     {
         private const double NPC_MOOR_TIME = 60.0;
 
+        // OL-0082: a launch that does not end after this time ends here, so its dock bay does not stay busy. Retail gives
+        // a launch no time limit, because nothing stops the launch flight there. The autopilot ends a launch flight after
+        // 30 seconds of flight, after the door opened. So a launch that runs 60 seconds cannot end by itself, for example
+        // a launch of a player whose client stopped its launch flight.
+        internal const double LAUNCH_TIME_LIMIT = 60.0;
+
         public DockAction Action;
 
         public DockingPoint[] DockPoints;
@@ -365,8 +371,18 @@ namespace LibreLancer.Server.Components
             GameWorld? world = null,
             string? requestedTradelaneHardpoint = null)
         {
-            if (activeDockings.Any(x => x.Ship == obj) || IsQueuedForDock(obj))
+            // A second request of a ship that docks or waits gives the player the same answer again (OL-0082).
+            if (activeDockings.FirstOrDefault(x => x.Ship == obj) is { } active)
+            {
+                TellPlayer(obj, active.Dock, false);
                 return;
+            }
+
+            if (IsQueuedForDock(obj))
+            {
+                TellPlayer(obj, -1, true);
+                return;
+            }
 
             var dockIndex = index;
             if (Action.Kind == DockKinds.Base && !HasCompatibleDockIndex(obj))
@@ -424,6 +440,7 @@ namespace LibreLancer.Server.Components
             else
             {
                 activeDockings.Add(new DockingAction() { Dock = index, Ship = obj });
+                TellPlayer(obj, index, false);
             }
 
             if (world != null)
@@ -455,6 +472,20 @@ namespace LibreLancer.Server.Components
                 dockQueue.Add(entry);
             else
                 dockQueue.Insert(insert, entry);
+            TellPlayer(ship, -1, true);
+        }
+
+        // OL-0082: retail tells a ship which dock bay its dock request got, and the ship flies to that dock bay. When
+        // each dock bay that fits the ship is busy, retail tells the ship to wait. It tells the ship the dock bay when
+        // one becomes free. The fork did not tell the client, so the autopilot of the player always flew to the first
+        // dock bay. It stopped at a closed door when the server gave the other dock bay or queued the request. Now
+        // the client gets the dock bay, or the state that the request waits in the queue.
+        private void TellPlayer(GameObject ship, int index, bool waiting)
+        {
+            if (Action.Kind == DockKinds.Base && ship.TryGetComponent<SPlayerComponent>(out var player))
+            {
+                player.Player.RpcClient.UpdateDockRequest(Parent, index, waiting);
+            }
         }
 
         private bool TryGetAvailableDockIndex(GameObject ship, int requestedIndex, out int index)
@@ -654,14 +685,22 @@ namespace LibreLancer.Server.Components
             return true;
         }
 
-        private readonly List<(GameObject Ship, int Index)> undockers = [];
+        // A ship that launches from a dock bay, and the time since its launch started (OL-0082).
+        private sealed class Launch
+        {
+            public required GameObject Ship;
+            public int Index;
+            public double Time;
+        }
+
+        private readonly List<Launch> undockers = [];
         private readonly HashSet<int> reservedUndockIndices = [];
 
         public void UndockShip(GameObject ship, GameWorld world, int index)
         {
             reservedUndockIndices.Remove(index);
             TriggerAnimation(index, world);
-            undockers.Add((ship, index));
+            undockers.Add(new Launch { Ship = ship, Index = index });
         }
 
         public void ReleaseUndockIndex(int index)
@@ -761,13 +800,36 @@ namespace LibreLancer.Server.Components
                 var totaldistance = Vector3.Distance(hps[^1].Transform.Position, hps[0].Transform.Position);
                 var hp0World = hps[0].Transform * Parent.Transform;
                 var pDistance = Vector3.Distance(undock.Ship.Transform.Position, hp0World.Position);
+                undock.Time += time;
 
+                // OL-0082: a launch also ends when the autopilot of the ship ends its launch flight, and after the time
+                // limit. Before, it ended only near the end of the dock path, so a ship that stayed inside kept its dock
+                // bay busy while it lived.
+                string? end = null;
                 if (pDistance + 20 >= totaldistance)
                 {
-                    undockers.RemoveAt(i);
-                    FLLog.Debug("Docking", $"{undock.Ship} launch complete {pDistance} + 20 >= {totaldistance}");
-                    world.Server!.LaunchComplete(undock.Ship);
+                    end = $"{pDistance} + 20 >= {totaldistance}";
                 }
+                else if (undock.Ship.TryGetComponent<AutopilotComponent>(out var ap) && !ap.Launching)
+                {
+                    end = "the launch flight ended";
+                }
+                else if (undock.Time >= LAUNCH_TIME_LIMIT)
+                {
+                    end = $"time limit {LAUNCH_TIME_LIMIT} s";
+                }
+
+                if (end == null)
+                {
+                    // Retail keeps the door of a dock bay open while a ship launches from it (OL-0082). Before, the
+                    // door closed 10 seconds after the launch opened it, also in front of a slow ship.
+                    DockPoints[undock.Index].KeepOpen();
+                    continue;
+                }
+
+                undockers.RemoveAt(i);
+                FLLog.Debug("Docking", $"{undock.Ship} launch complete ({end})");
+                world.Server!.LaunchComplete(undock.Ship);
             }
 
             for (int i = activeDockings.Count - 1; i >= 0; i--)

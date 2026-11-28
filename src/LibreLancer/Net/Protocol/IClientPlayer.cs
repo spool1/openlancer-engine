@@ -77,6 +77,9 @@ public interface IClientPlayer
 
     void UpdateCharacterProgress(int level, long nextNetWorth);
     void UndockFrom(ObjNetId id, int index);
+    // OL-0082: the dock bay that the server gave to the dock request of the player. When the request waits in the
+    // dock queue, waiting is true and the index is -1.
+    void UpdateDockRequest(ObjNetId id, int index, bool waiting);
     void RunDirectives(MissionDirective[] directives);
     void UpdatePlayTime(double time, DateTime startTime);
     void ClearScan();

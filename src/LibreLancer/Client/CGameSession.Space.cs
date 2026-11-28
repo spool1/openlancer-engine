@@ -548,6 +548,28 @@ public partial class CGameSession
         });
     }
 
+    // OL-0082: the autopilot flies to the dock bay that the server gave. While the request waits in the dock queue,
+    // the autopilot holds outside the dock path. The dock camera follows the dock bay.
+    void IClientPlayer.UpdateDockRequest(ObjNetId netId, int index, bool waiting)
+    {
+        RunSync(() =>
+        {
+            var obj = spaceGameplay?.world.GetObject(netId);
+            var pilot = spaceGameplay?.pilotComponent;
+            if (obj == null || pilot == null)
+                return;
+
+            if (pilot.SetDockBay(obj, index, waiting) &&
+                !waiting &&
+                obj.TryGetComponent<DockInfoComponent>(out var dock) &&
+                index >= 0 && index < dock.Spheres.Length &&
+                dock.GetDockCamera(index) is { } camera)
+            {
+                spaceGameplay!.SetDockCam(camera);
+            }
+        });
+    }
+
     void IClientPlayer.RunDirectives(MissionDirective[] directives)
     {
         FLLog.Debug("Client", "Received directives for player");
