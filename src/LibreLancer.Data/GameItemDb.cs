@@ -2014,7 +2014,9 @@ public class GameItemDb
             n.ExteriorMinBits = nbl.Exterior.MinBits!.Value;
             n.ExteriorMaxBits = nbl.Exterior.MaxBits!.Value;
             n.ExteriorBitRadius = nbl.Exterior.BitRadius!.Value;
-            n.ExteriorBitRandomVariation = nbl.Exterior.BitRadiusRandomVariation ?? 0;
+            // Retail clamps the variation to 0 to 0.9999, so a puff never gets a size of 0 or less.
+            n.ExteriorBitRandomVariation = Math.Clamp(nbl.Exterior.BitRadiusRandomVariation ?? 0, 0f,
+                Nebula.MaxExteriorBitRandomVariation);
             n.ExteriorMoveBitPercent = nbl.Exterior.MoveBitPercent ?? 0;
         }
 

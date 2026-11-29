@@ -19,8 +19,9 @@ public partial class NebulaExterior
     public int? PlaneSlices;
     [Entry("bit_radius")]
     public int? BitRadius;
+    // Retail reads a decimal value. GameItemDb.GetNebula clamps it to 0 to 0.9999, as retail does.
     [Entry("bit_radius_random_variation")]
-    public int? BitRadiusRandomVariation;
+    public float? BitRadiusRandomVariation;
     [Entry("min_bits")]
     public int? MinBits;
     [Entry("max_bits")]

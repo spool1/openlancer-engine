@@ -10,6 +10,9 @@ namespace LibreLancer.Data.GameData.World;
 
 public class Nebula
 {
+    // The largest value of bit_radius_random_variation that retail uses. A larger value reads as this value.
+    public const float MaxExteriorBitRandomVariation = 0.9999f;
+
     public required string SourceFile;
     public List<ResolvedTexturePanels> TexturePanels = [];
     public Zone? Zone;
