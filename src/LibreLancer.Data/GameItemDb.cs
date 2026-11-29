@@ -1772,7 +1772,10 @@ public class GameItemDb
     }
 
 
-    private AsteroidField? GetAsteroidField(StarSystem sys, Schema.Universe.AsteroidField ast)
+    // Builds the asteroid field of a field reference of the system. The reference holds the sections of the field
+    // file, as the parse of a system file gives them. A tool can also parse the text of a field file and build the
+    // field with this member. Gives null when the system does not have the zone of the reference.
+    public AsteroidField? GetAsteroidField(StarSystem sys, Schema.Universe.AsteroidField ast)
     {
         if (!sys.ZoneDict.TryGetValue(ast.ZoneName, out var value))
         {
