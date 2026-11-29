@@ -21,10 +21,11 @@ public partial class DynamicAsteroids
     public int PlacementRadius;
     [Entry("placement_offset")]
     public int PlacementOffset;
+    // Retail reads both velocities as decimal values.
     [Entry("max_velocity")]
-    public int? MaxVelocity;
+    public float? MaxVelocity;
     [Entry("max_angular_velocity")]
-    public int? MaxAngularVelocity;
+    public float? MaxAngularVelocity;
     [Entry("color_shift")]
     public Vector3 ColorShift;
 }
