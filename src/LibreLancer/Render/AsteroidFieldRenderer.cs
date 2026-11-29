@@ -37,6 +37,41 @@ namespace LibreLancer.Render
 
         private TextureShape billboardShape;
 
+        // The end of a search of the cube or billboard places of a field.
+        internal enum GridResult
+        {
+            // The search found each place.
+            Complete,
+            // The cube size gives no cube grid, so the search found no place.
+            NoGrid,
+            // The field has more places than the array. The search kept the places that it found first.
+            ArrayFull,
+        }
+
+        // The problems of a field that the renderer logs. It logs each problem once for each field.
+        [Flags]
+        private enum FieldWarnings
+        {
+            NoCubeGrid = 1,
+            NoBillboardGrid = 2,
+            CubeArrayFull = 4,
+            BillboardBufferFull = 8,
+            TooManyBillboards = 16,
+            DrawsSkipped = 32,
+            CubeSearchLimited = 64,
+        }
+
+        private int warnings;
+
+        // The cube task and the billboard task run at the same time. LogOnce lets them share the flags.
+        private void WarnOnce(FieldWarnings warning, string text)
+        {
+            if (LogOnce.FirstTime(ref warnings, (int) warning))
+            {
+                FLLog.Warning("Asteroids", $"Field {field.Zone!.Nickname}: {text}");
+            }
+        }
+
         public AsteroidFieldRenderer(AsteroidField field, SystemRenderer sys)
         {
             this.field = field;
@@ -55,7 +90,7 @@ namespace LibreLancer.Render
 
             rdist += field.FillDist;
             renderDistSq = rdist * rdist;
-            cubes = new CalculatedCube[4000];
+            cubes = new CalculatedCube[AsteroidFieldShared.MaxDrawnCubes];
 
             if (field.Cube!.Count > 0)
             {
@@ -120,10 +155,10 @@ namespace LibreLancer.Render
             }
         }
 
-        private AsteroidExclusionZone? GetExclusionZone(Vector3 pt) =>
+        private static AsteroidExclusionZone? GetExclusionZone(AsteroidField field, Vector3 pt) =>
             field.ExclusionZones.FirstOrDefault(f => f.Zone!.ContainsPoint(pt));
 
-        private struct AsteroidBillboard : IComparable<AsteroidBillboard>
+        internal struct AsteroidBillboard : IComparable<AsteroidBillboard>
         {
             public Vector3 Position;
             public float Size;
@@ -155,15 +190,64 @@ namespace LibreLancer.Render
         private AsteroidBillboard[] billboardBuffer = new AsteroidBillboard[9000];
         private int billboardCount = 0;
         private Task billboardTask = null!;
-        private bool warnedTooManyBillboards = false;
 
         private void CalculateBillboards(ICamera camera)
         {
             billboardCount = 0;
-            var position = camera.Position;
-            var close = AsteroidFieldShared.GetCloseCube(position, (int) (field.FillDist * 2));
+            var result = FindBillboards(field, camera.Position, billboardCube, billboardBuffer, out var checkCount);
+
+            if (result == GridResult.NoGrid)
+            {
+                WarnOnce(FieldWarnings.NoBillboardGrid,
+                    $"fill_dist {field.FillDist} is below 0.5, so the billboards have no grid. " +
+                    "The field draws no billboards.");
+                return;
+            }
+
+            if (result == GridResult.ArrayFull)
+            {
+                WarnOnce(FieldWarnings.BillboardBufferFull,
+                    $"more than {billboardBuffer.Length} billboards are near the camera. Some billboards do not show.");
+            }
+
+            // This check almost never passes. When it passes, the cube code has a fault.
+            if (checkCount > field.BillboardCount)
+            {
+                WarnOnce(FieldWarnings.TooManyBillboards, "Too many billboards in sort task");
+                Array.Sort(billboardBuffer, 0, checkCount); // Get closest
+                checkCount = field.BillboardCount;
+            }
+
+            // Cull the billboards that are not on screen
+            for (var i = 0; i < checkCount; i++)
+            {
+                var billboard = billboardBuffer[i];
+                var sphere = new BoundingSphere(billboard.Position, billboard.Size * 1.5f);
+
+                if (!camera.FrustumCheck(sphere))
+                {
+                    continue;
+                }
+
+                calculatedBillboards[billboardCount++] = billboard;
+            }
+        }
+
+        // Puts the billboards near the position into the buffer. These are the billboards within the fill distance in
+        // the 27 cubes of the billboard grid around the position. Gives the count in found. A full buffer stops the
+        // search.
+        internal static GridResult FindBillboards(AsteroidField field, Vector3 position,
+            AsteroidBillboard[] billboardCube, AsteroidBillboard[] buffer, out int found)
+        {
+            found = 0;
+
+            if (!AsteroidFieldShared.TryGetCloseCube(position,
+                    AsteroidFieldShared.BillboardCubeSize(field.FillDist), out var close))
+            {
+                return GridResult.NoGrid;
+            }
+
             var checkRad = field.FillDist + field.BillboardSize.Y;
-            var checkCount = 0;
 
             for (var x = -1; x <= 1; x++)
             {
@@ -200,43 +284,23 @@ namespace LibreLancer.Render
                                 continue;
                             }
 
-                            billboardBuffer[checkCount] = billboardCube[i];
-                            billboardBuffer[checkCount].Position = spritepos;
-                            billboardBuffer[checkCount++].Distance = Vector3.DistanceSquared(center, position);
+                            if (found == buffer.Length)
+                            {
+                                return GridResult.ArrayFull;
+                            }
+
+                            buffer[found] = billboardCube[i];
+                            buffer[found].Position = spritepos;
+                            buffer[found++].Distance = Vector3.DistanceSquared(center, position);
                         }
                     }
                 }
             }
 
-            // Highly unlikely this check will succeed. If it does there's something wrong with the cube code
-            if (checkCount > field.BillboardCount)
-            {
-                if (!warnedTooManyBillboards)
-                {
-                    warnedTooManyBillboards = true;
-                    FLLog.Warning("Asteroids", "Too many billboards in sort task for field " + field.Zone!.Nickname);
-                }
-
-                Array.Sort(billboardBuffer, 0, checkCount); // Get closest
-                checkCount = field.BillboardCount;
-            }
-
-            // Cull ones that aren't on screen
-            for (var i = 0; i < checkCount; i++)
-            {
-                var billboard = billboardBuffer[i];
-                var sphere = new BoundingSphere(billboard.Position, billboard.Size * 1.5f);
-
-                if (!camera.FrustumCheck(sphere))
-                {
-                    continue;
-                }
-
-                calculatedBillboards[billboardCount++] = billboard;
-            }
+            return GridResult.Complete;
         }
 
-        private struct CalculatedCube
+        internal struct CalculatedCube
         {
             public Vector3 pos;
             public Matrix4x4 tr;
@@ -255,20 +319,57 @@ namespace LibreLancer.Render
         private void CalculateAsteroidsTask(ICamera cam)
         {
             cubeCount = 0;
-            var position = cam.Position;
-            var close = AsteroidFieldShared.GetCloseCube(cameraPos, field.CubeSize);
-            var amountCubes = (int) Math.Floor((field.FillDist / field.CubeSize)) + 1;
+            var result = FindCubes(field, cam, cubeMesh.Radius, lastFog, cubes, out var found);
 
-            for (var x = -amountCubes; x <= amountCubes; x++)
+            if (result == GridResult.NoGrid)
             {
-                for (var y = -amountCubes; y <= amountCubes; y++)
+                WarnOnce(FieldWarnings.NoCubeGrid,
+                    $"cube_size {field.CubeSize} is below 1, so the field has no cube grid. The field draws no cubes.");
+                return;
+            }
+
+            if (result == GridResult.ArrayFull)
+            {
+                WarnOnce(FieldWarnings.CubeArrayFull,
+                    $"more than {cubes.Length} cubes are near the camera. The field draws only {cubes.Length} cubes.");
+            }
+
+            if (AsteroidFieldShared.CubeStepsAreLimited(field.FillDist, field.CubeSize))
+            {
+                WarnOnce(FieldWarnings.CubeSearchLimited,
+                    $"cube_size {field.CubeSize} is small for fill_dist {field.FillDist}. The field draws only the " +
+                    $"cubes within {AsteroidFieldShared.MaxCubeSteps} cubes of the camera.");
+            }
+
+            cubeCount = found;
+        }
+
+        // Puts the cubes near the camera into the array. A cube counts when its mesh can touch the sphere of the fill
+        // distance and of the fog distance. Its center must also be in the zone, and the cube must be in view. An empty
+        // cube and a cube in a hole do not count. Gives the count in found. A full array stops the search.
+        internal static GridResult FindCubes(AsteroidField field, ICamera cam, float meshRadius, float fogDistance,
+            CalculatedCube[] cubes, out int found)
+        {
+            found = 0;
+            var position = cam.Position;
+
+            if (!AsteroidFieldShared.TryGetCloseCube(position, field.CubeSize, out var close))
+            {
+                return GridResult.NoGrid;
+            }
+
+            var steps = AsteroidFieldShared.CubeSteps(field.FillDist, field.CubeSize);
+
+            for (var x = -steps; x <= steps; x++)
+            {
+                for (var y = -steps; y <= steps; y++)
                 {
-                    for (var z = -amountCubes; z <= amountCubes; z++)
+                    for (var z = -steps; z <= steps; z++)
                     {
                         var center = close + new Vector3(x, y, z) * field.CubeSize;
-                        var closestDistance = (Vector3.Distance(center, position) - cubeMesh.Radius);
+                        var closestDistance = (Vector3.Distance(center, position) - meshRadius);
 
-                        if (closestDistance >= field.FillDist || closestDistance >= lastFog)
+                        if (closestDistance >= field.FillDist || closestDistance >= fogDistance)
                         {
                             continue;
                         }
@@ -278,7 +379,7 @@ namespace LibreLancer.Render
                             continue;
                         }
 
-                        var cubeSphere = new BoundingSphere(center, cubeMesh.Radius);
+                        var cubeSphere = new BoundingSphere(center, meshRadius);
 
                         if (!cam.FrustumCheck(cubeSphere))
                         {
@@ -290,16 +391,23 @@ namespace LibreLancer.Render
                             continue;
                         }
 
-                        if (GetExclusionZone(center) != null)
+                        if (GetExclusionZone(field, center) != null)
                         {
                             continue;
                         }
 
-                        cubes[cubeCount++] =
+                        if (found == cubes.Length)
+                        {
+                            return GridResult.ArrayFull;
+                        }
+
+                        cubes[found++] =
                             new CalculatedCube(center, new Transform3D(center, field.CubeRotation!.GetRotation(tval)));
                     }
                 }
             }
+
+            return GridResult.Complete;
         }
 
         private Texture2D? billboardTex;
@@ -341,25 +449,26 @@ namespace LibreLancer.Render
                         lastFog = float.MaxValue;
                     }
 
-                    var fadeCount = 0;
-                    var regCount = 0;
-
                     for (var j = 0; j < cubeCount; j++)
                     {
                         var center = cubes[j].pos;
                         var z = RenderHelpers.GetZ(cameraPos, center);
+                        // The drawcalls of a cube use one world matrix.
+                        var world = buffer.WorldBuffer.SubmitMatrix(ref cubes[j].tr);
+                        var fade = Vector3.Distance(center, cameraPos) + cubeMesh.Radius >= fadeNear;
 
                         for (var i = 0; i < cubeMesh.Drawcalls.Length; i++)
                         {
                             var dc = cubeMesh.Drawcalls[i];
                             var mat = res.FindMaterial(dc.MaterialCrc);
+                            bool added;
 
-                            if ((Vector3.Distance(center, cameraPos) + cubeMesh.Radius) < fadeNear)
+                            if (!fade)
                             {
-                                buffer.AddCommand(
+                                added = buffer.AddCommand(
                                     mat!.Render,
                                     null,
-                                    buffer.WorldBuffer.SubmitMatrix(ref cubes[j].tr),
+                                    world,
                                     lt,
                                     cubeMesh.VertexBuffer,
                                     1.0f,
@@ -370,13 +479,12 @@ namespace LibreLancer.Render
                                     SortLayers.OBJECT,
                                     0, null, 0, BasicMaterial.SetDc(field.DiffuseColor)
                                 );
-                                regCount++;
                             }
                             else
                             {
-                                buffer.AddCommandFade(
+                                added = buffer.AddCommandFade(
                                     mat!.Render,
-                                    buffer.WorldBuffer.SubmitMatrix(ref cubes[j].tr),
+                                    world,
                                     lt,
                                     cubeMesh.VertexBuffer,
                                     PrimitiveTypes.TriangleList,
@@ -387,7 +495,11 @@ namespace LibreLancer.Render
                                     new Vector2(fadeNear, fadeFar),
                                     z, 0, BasicMaterial.SetDc(field.DiffuseColor)
                                 );
-                                fadeCount++;
+                            }
+
+                            if (!added)
+                            {
+                                WarnOnce(FieldWarnings.DrawsSkipped, SkippedDraws);
                             }
                         }
                     }
@@ -414,7 +526,7 @@ namespace LibreLancer.Render
                         }
 
                         var coords = billboardCoords[calculatedBillboards[i].Texture];
-                        sys.Billboards.DrawTri(
+                        var added = sys.Billboards.DrawTri(
                             billboardTex!,
                             calculatedBillboards[i].Position,
                             calculatedBillboards[i].Size,
@@ -423,6 +535,12 @@ namespace LibreLancer.Render
                             0,
                             SortLayers.OBJECT
                         );
+
+                        if (!added)
+                        {
+                            WarnOnce(FieldWarnings.DrawsSkipped, SkippedDraws);
+                            break;
+                        }
                     }
                 }
 
@@ -459,6 +577,9 @@ namespace LibreLancer.Render
                 }
             }
         }
+
+        private const string SkippedDraws =
+            "the renderer holds no more draws in this frame. Some asteroids or billboards do not show.";
 
         private void CalculateBandTransform()
         {

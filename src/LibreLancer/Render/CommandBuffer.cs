@@ -34,6 +34,15 @@ namespace LibreLancer.Render
             WorldBuffer = new WorldMatrixBuffer();
         }
 
+        private static readonly string TransparentsFull =
+            $"More than {MAX_TRANSPARENT_COMMANDS} transparent draws in one frame. The renderer skips the others.";
+
+        private int warnedTransparentsFull;
+
+        // Gives false when the transparent commands of this frame fill the list. Logs the first time.
+        private bool HasTransparentRoom() => DrawListRoom.HasRoom(transparentCommand, MAX_TRANSPARENT_COMMANDS,
+            ref warnedTransparentsFull, TransparentsFull);
+
         public void StartFrame(RenderContext rstate)
 		{
 			currentCommand = 0;
@@ -42,7 +51,8 @@ namespace LibreLancer.Render
             this.rstate = rstate;
 		}
 
-		public void AddCommand(
+        // Gives false when the list of transparent commands is full and the command does not draw.
+		public bool AddCommand(
             RenderMaterial material,
             MaterialAnim? anim,
             WorldMatrixHandle world,
@@ -66,6 +76,11 @@ namespace LibreLancer.Render
             }
 			if (material.IsTransparent || opacity < 1)
 			{
+                if (!HasTransparentRoom())
+                {
+                    return false;
+                }
+
 				Transparents[transparentCommand++] = new RenderCommand()
 				{
                     Key = RenderCommand.MakeKey(RenderType.Transparent, material.Key, layer, z, offset),
@@ -109,9 +124,12 @@ namespace LibreLancer.Render
                     rstate.Cull = true;
                 }
             }
+
+            return true;
 		}
 		// TODO: Implement MaterialAnim for asteroids
-		public void AddCommandFade(
+        // Gives false when the list of transparent commands is full and the command does not draw.
+		public bool AddCommandFade(
             RenderMaterial material,
             WorldMatrixHandle world,
             Lighting lights,
@@ -126,6 +144,11 @@ namespace LibreLancer.Render
             int offset = 0,
             int userData = 0)
 		{
+            if (!HasTransparentRoom())
+            {
+                return false;
+            }
+
 			Transparents[transparentCommand++] = new RenderCommand()
 			{
                 Key = RenderCommand.MakeKey(RenderType.Transparent, material.Key, layer, z, offset),
@@ -142,10 +165,17 @@ namespace LibreLancer.Render
 				World = world,
                 UserData = userData
             };
+            return true;
 		}
 
-        public void AddCommand(Billboards billboards, int hash, int index, int sortLayer, float z)
+        // Gives false when the list of transparent commands is full and the command does not draw.
+        public bool AddCommand(Billboards billboards, int hash, int index, int sortLayer, float z)
 		{
+            if (!HasTransparentRoom())
+            {
+                return false;
+            }
+
 			Transparents[transparentCommand++] = new RenderCommand()
 			{
                 Key = RenderCommand.MakeKey(RenderType.Transparent, 0, sortLayer, z, 0),
@@ -154,6 +184,7 @@ namespace LibreLancer.Render
 				Hash = hash,
 				Index = index,
             };
+            return true;
 		}
 
 		public void DrawOpaque(RenderContext context)

@@ -12,8 +12,41 @@ namespace LibreLancer
     {
         public static readonly float DynamicAsteroidMass = 1.5f;
 
-        public static Vector3 GetCloseCube(Vector3 cameraPos, int cubeSize)
+        // The size of the cube array of the renderer: the most cubes of one field that it draws in one frame.
+        public const int MaxDrawnCubes = 4000;
+
+        // A cube size below 1 gives no cube grid, because the grid math divides by the cube size as an integer.
+        public static bool HasCubeGrid(int cubeSize) => cubeSize >= 1;
+
+        // The cube size of the grid of the asteroid billboards: twice the fill distance, as an integer. A fill distance
+        // below 0.5 gives 0, so no grid.
+        public static int BillboardCubeSize(float fillDist) => (int) (fillDist * 2);
+
+        // The most grid steps on each side of the center cube that a cube search walks. A search thus walks at most
+        // (2 * MaxCubeSteps + 1)^3 cube places, and a very small cube size cannot stop the game. The retail fields
+        // need at most 11 steps.
+        public const int MaxCubeSteps = 24;
+
+        // The number of grid steps on each side of the center cube that hold a cube within the distance, at most
+        // MaxCubeSteps. The cube size must give a cube grid.
+        public static int CubeSteps(float distance, int cubeSize) =>
+            (int) Math.Min(Math.Floor(distance / cubeSize) + 1, MaxCubeSteps);
+
+        // Gives true when MaxCubeSteps cuts the steps of the distance. A search then does not reach each cube within
+        // the distance. The cube size must give a cube grid.
+        public static bool CubeStepsAreLimited(float distance, int cubeSize) =>
+            Math.Floor(distance / cubeSize) + 1 > MaxCubeSteps;
+
+        // Gives the center of the cube of the grid that holds the point. Gives false when the cube size gives no
+        // cube grid. Each caller then skips the cubes of the field.
+        public static bool TryGetCloseCube(Vector3 cameraPos, int cubeSize, out Vector3 cube)
         {
+            if (!HasCubeGrid(cubeSize))
+            {
+                cube = default;
+                return false;
+            }
+
             var posX = (int) (cameraPos.X < 0 ? cameraPos.X - 0.1f : cameraPos.X + 0.1f);
             var posY = (int) (cameraPos.Y < 0 ? cameraPos.Y - 0.1f : cameraPos.Y + 0.1f);
             var posZ = (int) (cameraPos.Z < 0 ? cameraPos.Z - 0.1f : cameraPos.Z + 0.1f);
@@ -28,7 +61,8 @@ namespace LibreLancer
                 (posY / cubeSize) * cubeSize,
                 (posZ / cubeSize) * cubeSize
             );
-            return cubePos + center;
+            cube = cubePos + center;
+            return true;
         }
 		// TODO: This function seems to work, but should probably be analyzed to see if the outputs are any good
 		/// <summary>

@@ -101,6 +101,13 @@ namespace LibreLancer.Render
         private ICamera camera = null!;
         private int billboardCount = 0;
         private CommandBuffer buffer = null!;
+        private static readonly string BillboardsFull =
+            $"More than {MAX_BILLBOARDS} billboards in one frame. The renderer skips the others.";
+
+        private int warnedFull;
+
+        // Gives false when the billboards of this frame fill the list. Logs the first time.
+        private bool HasRoom() => DrawListRoom.HasRoom(billboardCount, MAX_BILLBOARDS, ref warnedFull, BillboardsFull);
 		public void Begin(ICamera cam, CommandBuffer cmd)
 		{
 			camera = cam;
@@ -186,7 +193,8 @@ namespace LibreLancer.Render
 			};
 		}
 
-		public void DrawTri(
+        // Gives false when the billboard does not draw, because the list of this frame is full.
+		public bool DrawTri(
 			Texture2D texture,
 			Vector3 Position,
 			float radius,
@@ -199,6 +207,11 @@ namespace LibreLancer.Render
 			ushort blend = BlendMode.Normal
 		)
 		{
+            if (!HasRoom())
+            {
+                return false;
+            }
+
 			rendat[billboardCount] = RenderData.CreateTri(
 				texture,
 				blend,
@@ -214,7 +227,7 @@ namespace LibreLancer.Render
 				texc
 			);
 			var z = RenderHelpers.GetZ(camera.Position, Position);
-			buffer.AddCommand(
+			var added = buffer.AddCommand(
 				this,
 				rendat[billboardCount].GetHashCode(),
 				billboardCount,
@@ -222,9 +235,11 @@ namespace LibreLancer.Render
 				z
 			);
 			billboardCount++;
+            return added;
 		}
 
-		public void Draw(
+        // Gives false when the billboard does not draw, because the list of this frame is full.
+		public bool Draw(
 			Texture2D texture,
 			Vector3 Position,
 			Vector2 size,
@@ -238,6 +253,11 @@ namespace LibreLancer.Render
 			ushort blend = BlendMode.Normal
 		)
 		{
+            if (!HasRoom())
+            {
+                return false;
+            }
+
 			rendat[billboardCount] = new RenderData(
 				texture,
 				blend,
@@ -254,7 +274,7 @@ namespace LibreLancer.Render
 				bottomright
 			);
 			var z = RenderHelpers.GetZ(camera.Position, Position);
-			buffer.AddCommand(
+			var added = buffer.AddCommand(
 				this,
 				rendat[billboardCount].GetHashCode(),
 				billboardCount,
@@ -262,6 +282,7 @@ namespace LibreLancer.Render
 				z
 			);
 			billboardCount++;
+            return added;
 		}
 
         private int lastDatHash = -1;

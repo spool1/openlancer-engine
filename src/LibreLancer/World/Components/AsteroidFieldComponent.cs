@@ -3,6 +3,7 @@
 // LICENSE, which is part of this source code package
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -122,6 +123,44 @@ namespace LibreLancer.World.Components
 
         private const float COLLIDE_DISTANCE = 600;
 
+        // The most longs of the bitmap of the fill boxes that go on the stack. A larger bitmap comes from the shared
+        // pool, so that large fill boxes cannot overflow the stack of the server.
+        private const int MaxStackBitmapLongs = 1024;
+
+        // The problems of the field that the component logs. It logs each problem once.
+        [Flags]
+        private enum FieldWarnings
+        {
+            NoCubeGrid = 1,
+            ReachLimited = 2,
+        }
+
+        private int warnings;
+
+        private void WarnOnce(FieldWarnings warning, string text)
+        {
+            if (LogOnce.FirstTime(ref warnings, (int) warning))
+            {
+                FLLog.Warning("Asteroids", $"Field {Field.Zone!.Nickname}: {text}");
+            }
+        }
+
+        // The box of cube places around a point that the component fills with static asteroids. Gives false when the
+        // cube size gives no cube grid. A very small cube size gives a box of AsteroidFieldShared.MaxCubeSteps cubes
+        // on each side of the cube of the point. That box does not reach COLLIDE_DISTANCE.
+        internal static bool TryGetFillBox(Vector3 position, int cubeSize, out BoundingBox box)
+        {
+            if (!AsteroidFieldShared.TryGetCloseCube(position, cubeSize, out var cube))
+            {
+                box = default;
+                return false;
+            }
+
+            var reach = new Vector3(AsteroidFieldShared.CubeSteps(COLLIDE_DISTANCE, cubeSize) * cubeSize);
+            box = new BoundingBox(cube - reach, cube + reach);
+            return true;
+        }
+
         private struct SpawnedCube
         {
             public Vector3 Position;
@@ -195,8 +234,6 @@ namespace LibreLancer.World.Components
                 }
             }
 
-            var amountCubes = (int) Math.Floor((COLLIDE_DISTANCE / Field.CubeSize)) + 1;
-
             // Create series of bounding boxes, merging some as we go
             var fillBoxes = new QuickList<(BoundingBox Bb, Vector4i Dims)>(8, phys.BufferPool);
             var mineQueries = new QuickList<SphereQuery>(8, phys.BufferPool);
@@ -222,10 +259,21 @@ namespace LibreLancer.World.Components
                     }
                 }
 
-                var c = AsteroidFieldShared.GetCloseCube(pos, Field.CubeSize);
-                var mind = c - new Vector3(amountCubes * Field.CubeSize);
-                var maxd = c + new Vector3(amountCubes * Field.CubeSize);
-                var objbox = new BoundingBox(mind, maxd);
+                if (!TryGetFillBox(pos, Field.CubeSize, out var objbox))
+                {
+                    WarnOnce(FieldWarnings.NoCubeGrid,
+                        $"cube_size {Field.CubeSize} is below 1, so the field has no cube grid. " +
+                        "Ships do not hit its cubes.");
+                    continue;
+                }
+
+                if (AsteroidFieldShared.CubeStepsAreLimited(COLLIDE_DISTANCE, Field.CubeSize))
+                {
+                    WarnOnce(FieldWarnings.ReachLimited,
+                        $"cube_size {Field.CubeSize} is small. Ships hit only the cubes within " +
+                        $"{AsteroidFieldShared.MaxCubeSteps} cubes of the ship.");
+                }
+
                 var add = true;
 
                 for (var i = 0; i < fillBoxes.Count; i++)
@@ -289,10 +337,11 @@ namespace LibreLancer.World.Components
                 spawnedB.Count = 0;
                 fillBoxes.Dispose(phys.BufferPool);
                 mineQueries.Dispose(phys.BufferPool);
+                SpawnForPlayers(world, players);
                 return;
             }
 
-            // Allocate bitmaps on stack
+            // Put the bitmaps on the stack, or get them from the pool when they are large
             var arrayLength = 0;
 
             for (var i = 0; i < fillBoxes.Count; i++)
@@ -304,7 +353,16 @@ namespace LibreLancer.World.Components
                 arrayLength += amount;
             }
 
-            StackBitArray present = new StackBitArray(stackalloc long[arrayLength]);
+            long[]? pooledBitmap = null;
+            Span<long> bitmap = arrayLength <= MaxStackBitmapLongs
+                ? stackalloc long[arrayLength]
+                : (pooledBitmap = ArrayPool<long>.Shared.Rent(arrayLength)).AsSpan(0, arrayLength);
+            if (pooledBitmap != null)
+            {
+                bitmap.Clear();
+            }
+
+            StackBitArray present = new StackBitArray(bitmap);
 
             static int Index(Vector4i dims, int x, int y, int z) => dims.W + (x * dims.X) + (y * dims.Y) + z;
 
@@ -325,7 +383,7 @@ namespace LibreLancer.World.Components
                     }
 
                     remove = false;
-                    bodies.Add(oldList[i], world?.Physics?.BufferPool);
+                    bodies.Add(oldList[i], phys.BufferPool);
                     AddMineQueries(ref mineQueries, oldList[i]);
                     var p = (oldList[i].Position - fillBoxes[j].Bb.Min) / Field.CubeSize;
                     present[Index(fillBoxes[j].Dims, (int) p.X, (int) p.Y, (int) p.Z)] = true;
@@ -387,6 +445,11 @@ namespace LibreLancer.World.Components
                 }
             }
 
+            if (pooledBitmap != null)
+            {
+                ArrayPool<long>.Shared.Return(pooledBitmap);
+            }
+
             if (mines.Length > 0)
             {
                 phys.DynamicObjectSphereQuery(mineQueries);
@@ -394,13 +457,20 @@ namespace LibreLancer.World.Components
             }
             fillBoxes.Dispose(phys.BufferPool);
             mineQueries.Dispose(phys.BufferPool);
+            SpawnForPlayers(world, players);
+        }
 
-            if (world!.Server != null)
+        // A field without a cube grid has no fill boxes, but its moving rocks still spawn.
+        private void SpawnForPlayers(GameWorld world, List<GameObject> players)
+        {
+            if (world.Server == null)
             {
-                for (int i = 0; i < Field.DynamicAsteroids.Count; i++)
-                {
-                    SpawnDynamicAsteroids(world.Server, Field.DynamicAsteroids[i], i, players);
-                }
+                return;
+            }
+
+            for (int i = 0; i < Field.DynamicAsteroids.Count; i++)
+            {
+                SpawnDynamicAsteroids(world.Server, Field.DynamicAsteroids[i], i, players);
             }
         }
 
