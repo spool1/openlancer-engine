@@ -102,7 +102,8 @@ public class AsteroidFieldEdit
         }
         renderer.PhysicsHook = () =>
         {
-            renderer.DebugRenderer.DrawCube(Matrix4x4.Identity, field.CubeSize, Color4.Yellow);
+            // DrawCube takes half the edge. The center of each cube asteroid is in this cube.
+            renderer.DebugRenderer.DrawCube(Matrix4x4.Identity, field.CubeSize * 0.5f, Color4.Yellow);
         };
         SetAstPositions();
         if (world.Objects.Count > 0)
@@ -159,7 +160,7 @@ public class AsteroidFieldEdit
         for (int i = 0; i < Field.Cube.Count; i++)
         {
             var c = Field.Cube[i];
-            asteroids[i].SetTransform(new Transform3D(c.Position * Field.CubeSize, c.Rotation));
+            asteroids[i].SetTransform(new Transform3D(AsteroidFieldShared.CubeOffset(c.Position, Field.CubeSize), c.Rotation));
         }
     }
 

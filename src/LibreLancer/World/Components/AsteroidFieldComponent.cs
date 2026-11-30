@@ -85,7 +85,8 @@ namespace LibreLancer.World.Components
                     {
                         shape ??= new ConvexMeshCollider(phys);
                         shape.AddPart(sur.Value.FileId, new ConvexShapeId(0, 0),
-                            new Transform3D(asteroid.Position * Field.CubeSize, asteroid.Rotation), null);
+                            new Transform3D(AsteroidFieldShared.CubeOffset(asteroid.Position, Field.CubeSize),
+                                asteroid.Rotation), null);
                     }
                 }
             }
@@ -536,7 +537,8 @@ namespace LibreLancer.World.Components
                 var mine = mines[mineIndex];
                 var archetype = mine.Archetype!;
                 var minePosition = cube.Position +
-                                   Vector3.Transform(mine.Position * Field.CubeSize, cube.Rotation);
+                                   Vector3.Transform(AsteroidFieldShared.CubeOffset(mine.Position, Field.CubeSize),
+                                       cube.Rotation);
                 queries.Add(new SphereQuery
                 {
                     Position = minePosition,

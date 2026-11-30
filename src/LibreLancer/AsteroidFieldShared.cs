@@ -18,6 +18,13 @@ namespace LibreLancer
         // A cube size below 1 gives no cube grid, because the grid math divides by the cube size as an integer.
         public static bool HasCubeGrid(int cubeSize) => cubeSize >= 1;
 
+        // The place of a cube asteroid relative to the center of its cube. As in retail, the engine clamps each value of
+        // the position in the file to -1..1. Then it multiplies the value by half the cube size. So 1 is the face of the
+        // cube.
+        public static Vector3 CubeOffset(Vector3 position, int cubeSize) =>
+            new Vector3(Math.Clamp(position.X, -1f, 1f), Math.Clamp(position.Y, -1f, 1f),
+                Math.Clamp(position.Z, -1f, 1f)) * (cubeSize * 0.5f);
+
         // The cube size of the grid of the asteroid billboards: twice the fill distance, as an integer. A fill distance
         // below 0.5 gives 0, so no grid.
         public static int BillboardCubeSize(float fillDist) => (int) (fillDist * 2);

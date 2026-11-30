@@ -1,14 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using LibreLancer.Data.GameData;
 using LibreLancer.Data.GameData.World;
 using LibreLancer.Render;
-using LibreLancer.Server;
-using LibreLancer.Server.Components;
 using LibreLancer.World;
 using LibreLancer.World.Components;
 using Xunit;
@@ -239,53 +234,6 @@ public class AsteroidFieldBoundsTests
         Assert.True(LogOnce.FirstTime(ref flags, 4));
         Assert.False(LogOnce.FirstTime(ref flags, 4));
         Assert.Equal(5, flags);
-    }
-
-    // A physics world with an asteroid field and a ship 100 units from the center of the field zone. With player, the
-    // ship is the ship of a player, and the world has a server world. The server world keeps only its actions.
-    private sealed class PhysicsWorldWithShip : IDisposable
-    {
-        public PhysicsWorldWithShip(AsteroidField field, bool player)
-        {
-            var data = new MockData();
-            World = new GameWorld(null, null, data.Resources, null, initPhys: true);
-            var fieldObject = new GameObject { Nickname = "sample_field" };
-            Field = new AsteroidFieldComponent(field, data.Resources, fieldObject);
-            fieldObject.AddComponent(Field);
-            Add(fieldObject);
-
-            var ship = new GameObject { Nickname = "sample_ship", Kind = GameObjectKind.Ship };
-            var body = new PhysicsComponent(ship) { SphereRadius = 10, Mass = 1 };
-            typeof(GameObject).GetProperty(nameof(GameObject.PhysicsComponent))!.SetValue(ship, body);
-            ship.AddComponent(body);
-            if (player)
-            {
-                ServerActions = new ConcurrentQueue<Action>();
-                var server = (ServerWorld) RuntimeHelpers.GetUninitializedObject(typeof(ServerWorld));
-                typeof(ServerWorld).GetField("actions", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .SetValue(server, ServerActions);
-                World.Server = server;
-                ship.AddComponent(new SPlayerComponent(new Player(null!, null!, Guid.Empty, default), ship));
-            }
-
-            ship.SetTransform(new Transform3D(new Vector3(100, 0, 0), Quaternion.Identity));
-            Add(ship);
-            Assert.Single(World.Physics!.DynamicObjects);
-        }
-
-        public GameWorld World { get; }
-
-        public AsteroidFieldComponent Field { get; }
-
-        public ConcurrentQueue<Action>? ServerActions { get; }
-
-        public void Dispose() => World.Dispose();
-
-        private void Add(GameObject obj)
-        {
-            World.AddObject(obj);
-            obj.Register(World);
-        }
     }
 
     private static AsteroidField Field(int cubeSize, float fillDist, float zoneRadius = 5000) => new()

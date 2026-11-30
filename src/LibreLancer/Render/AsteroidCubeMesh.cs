@@ -52,6 +52,31 @@ public class AsteroidCubeMeshBuilder
 
     public AsteroidCubeMesh CreateMesh(RenderContext context, AsteroidField field, ResourceManager resources)
     {
+        var mesh = Build(field, ast =>
+        {
+            var model = (ModelFile) ast.Archetype!.ModelFile!.LoadFile(resources, MeshLoadMode.CPU)!.Drawable;
+            var l0 = model.Levels[0]!;
+            return (l0, resources.FindMeshData(l0.MeshCrc)!);
+        });
+
+        var cubeVbo = new VertexBuffer(context, typeof(VertexPositionNormalDiffuseTexture), mesh.Vertices.Length);
+        var cubeIbo = new ElementBuffer(context, mesh.Indices.Length);
+        cubeIbo.SetData(mesh.Indices);
+        cubeVbo.SetData<VertexPositionNormalDiffuseTexture>(mesh.Vertices);
+        cubeVbo.SetElementBuffer(cubeIbo);
+        return new AsteroidCubeMesh(cubeVbo, cubeIbo, mesh.Drawcalls, mesh.Radius);
+    }
+
+    // The part of the cube mesh that the CPU makes: the vertices, the indices, the drawcalls and the radius.
+    internal readonly record struct CubeMeshData(
+        VertexPositionNormalDiffuseTexture[] Vertices,
+        ushort[] Indices,
+        CubeDrawcall[] Drawcalls,
+        float Radius);
+
+    // Makes the cube mesh on the CPU. level0 gives the level 0 of the model of a cube asteroid and its mesh data.
+    internal CubeMeshData Build(AsteroidField field, Func<StaticAsteroid, (VMeshRef Level, VMeshData Mesh)> level0)
+    {
         verts = [];
         indices = [];
         hashes = [];
@@ -64,9 +89,7 @@ public class AsteroidCubeMeshBuilder
         {
             foreach (var ast in field.Cube!)
             {
-                var f = (ModelFile) ast.Archetype!.ModelFile!.LoadFile(resources, MeshLoadMode.CPU)!.Drawable;
-                var l0 = f.Levels[0];
-                var vms = resources.FindMeshData(l0!.MeshCrc)!;
+                var (l0, vms) = level0(ast);
 
                 for (int i = l0.StartMesh; i < l0.StartMesh + l0.MeshCount; i++)
                 {
@@ -78,9 +101,7 @@ public class AsteroidCubeMeshBuilder
         }
         else
         {
-            var f = (ModelFile) field.Cube![0].Archetype!.ModelFile!.LoadFile(resources, MeshLoadMode.CPU)!.Drawable;
-            var l0 = f.Levels[0];
-            var vms = resources.FindMeshData(l0!.MeshCrc)!;
+            var (l0, vms) = level0(field.Cube![0]);
             matCrcs.Add(vms.Meshes[l0.StartMesh].MaterialCrc);
         }
 
@@ -92,7 +113,8 @@ public class AsteroidCubeMeshBuilder
 
             foreach (var ast in field.Cube)
             {
-                AddAsteroidToBuffer(ast, mat, matCrcs.Count == 1, newIndices, resources, field.CubeSize);
+                var (l0, vms) = level0(ast);
+                AddAsteroidToBuffer(ast, l0, vms, mat, matCrcs.Count == 1, newIndices, field.CubeSize);
             }
 
             var min = newIndices.Min();
@@ -107,19 +129,14 @@ public class AsteroidCubeMeshBuilder
                 { BaseVertex = min, MaterialCrc = mat, StartIndex = start, Count = count });
         }
 
-        var cubeVbo = new VertexBuffer(context, typeof(VertexPositionNormalDiffuseTexture), verts.Count);
-        var cubeIbo = new ElementBuffer(context, indices.Count);
-        cubeIbo.SetData(indices.ToArray());
-        cubeVbo.SetData<VertexPositionNormalDiffuseTexture>(verts.ToArray());
-        cubeVbo.SetElementBuffer(cubeIbo);
-        var dcs = cubeDrawCalls.ToArray();
+        var mesh = new CubeMeshData(verts.ToArray(), indices.ToArray(), cubeDrawCalls.ToArray(), radius);
 
         // Memory cleanup
         verts = null!;
         indices = null!;
         cubeDrawCalls = null!;
 
-        return new AsteroidCubeMesh(cubeVbo, cubeIbo, dcs, radius);
+        return mesh;
     }
 
     private VertexPositionNormalDiffuseTexture GetVertex(VMeshData vms, int index, ref Matrix4x4 world,
@@ -138,20 +155,17 @@ public class AsteroidCubeMeshBuilder
         return vert;
     }
 
-    private void AddAsteroidToBuffer(StaticAsteroid ast, uint matCrc, bool singleMat, List<int> newIndices,
-        ResourceManager resources, float cubeSize)
+    private void AddAsteroidToBuffer(StaticAsteroid ast, VMeshRef l0, VMeshData vms, uint matCrc, bool singleMat,
+        List<int> newIndices, int cubeSize)
     {
-        var model = (ModelFile) ast.Archetype!.ModelFile!.LoadFile(resources, MeshLoadMode.CPU)!.Drawable;
-        var l0 = model.Levels[0];
-        var vms = resources.FindMeshData(l0!.MeshCrc);
-        var transform = new Transform3D(ast.Position * cubeSize, ast.Rotation).Matrix();
+        var transform = new Transform3D(AsteroidFieldShared.CubeOffset(ast.Position, cubeSize), ast.Rotation).Matrix();
         var norm = transform;
         Matrix4x4.Invert(norm, out norm);
         norm = Matrix4x4.Transpose(norm);
 
         for (int i = l0.StartMesh; i < l0.StartMesh + l0.MeshCount; i++)
         {
-            var m = vms!.Meshes[i];
+            var m = vms.Meshes[i];
             if (m.MaterialCrc != matCrc && !singleMat) continue;
             var baseVertex = l0.StartVertex + m.StartVertex;
             var indexStart = m.TriangleStart;
