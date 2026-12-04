@@ -104,8 +104,16 @@ namespace LibreLancer.ContentEdit
 
         //Write the nodes out to a file
         //Version parameter kept for script backwards compatibility
+        //The save makes the file only after the checks pass. A save that fails a check makes no file.
+        public EditResult<UtfStatistics> Save(string filename, int version = 0) =>
+            Save(version, () => File.Create(filename), false);
 
-        public EditResult<UtfStatistics> Save(string filename, int version = 0)
+        //Write the nodes out to a writable stream. The stream stays open after the save.
+        //A save that fails a check writes nothing to the stream.
+        public EditResult<UtfStatistics> Save(Stream stream, int version = 0) =>
+            Save(version, () => stream, true);
+
+        EditResult<UtfStatistics> Save(int version, Func<Stream> open, bool leaveOpen)
         {
             if (version != 0)
             {
@@ -162,7 +170,7 @@ namespace LibreLancer.ContentEdit
                     return EditResult<UtfStatistics>.Error("UTF file size cannot exceed 2gb");
                 }
 
-                using (var writer = new BinaryWriter(File.Create(filename)))
+                using (var writer = new BinaryWriter(open(), Encoding.UTF8, leaveOpen))
                 {
                     byte[] stringBlock;
                     using (var mem = new MemoryStream())
@@ -195,7 +203,6 @@ namespace LibreLancer.ContentEdit
                     writer.Write((int)56 + nodeBlock.Length); //stringBlockOffset
                     writer.Write((int)strAlloc); //namesAllocatedSize
                     writer.Write((int)stringBlock.Length); //namesUsedSize
-                    var dataBlockDesc = writer.BaseStream.Position;
                     writer.Write((int)(56 + nodeBlock.Length + strAlloc));
                     writer.Write((int)0); //unused
                     writer.Write((int)0); //unused
