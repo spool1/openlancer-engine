@@ -1234,14 +1234,20 @@ namespace LibreLancer.Net.Protocol
         public int Source;
         public bool TargetIsPlayer;
         public string? Voice;
+        // True when the server did not find the voice of the speaker and sent trent_voice (OL-0090).
+        public bool VoiceIsFallback;
         public uint Hash;
         public static NetDlgLine Read(PacketReader message) => new()
-            {Source = message.GetVariableInt32(), TargetIsPlayer = message.GetBool(), Voice = message.GetString(), Hash = message.GetUInt()};
+        {
+            Source = message.GetVariableInt32(), TargetIsPlayer = message.GetBool(), Voice = message.GetString(),
+            VoiceIsFallback = message.GetBool(), Hash = message.GetUInt()
+        };
         public void Put(PacketWriter message)
         {
             message.PutVariableInt32(Source);
             message.Put(TargetIsPlayer);
             message.Put(Voice);
+            message.Put(VoiceIsFallback);
             message.Put(Hash);
         }
     }

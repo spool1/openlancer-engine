@@ -46,6 +46,7 @@ public partial class CGameSession : IClientPlayer
     public Action<IPacket>? ExtraPackets;
     public FreelancerGame Game;
     private readonly ConcurrentQueue<Action> gameplayActions = new();
+    private readonly CommLineEnds commLineEnds = new();
 
 
     public SoldGood[] Goods = null!;

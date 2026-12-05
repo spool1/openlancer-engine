@@ -8,6 +8,7 @@ using System.IO;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
+using LibreLancer.Client;
 using LibreLancer.Data;
 using LibreLancer.Data.Schema.Audio;
 using LibreLancer.Media;
@@ -424,6 +425,27 @@ namespace LibreLancer.Sounds
                 instance.OnStop = onEnd;
                 instance.Play();
             }
+        }
+
+        // Plays a mission comm line as retail does (OL-0090). A line that is not in the voice plays nothing. The end
+        // action runs only for a line with audio, when its audio ends. CommLineEnds ends the lines in the other states.
+        internal CommLineState PlayCommLine(string voice, uint lineHash, Action onEnd)
+        {
+            if (isDisposed)
+            {
+                throw new ObjectDisposedException(nameof(SoundManager));
+            }
+
+            data.Items.Voices.TryGetValue(voice, out var v);
+            var instance = CommLineEnds.HasLine(v, lineHash) ? GetInstance(voice, PermuteLine(voice, lineHash)) : null;
+            var state = CommLineEnds.StateOf(v, lineHash, instance != null);
+            if (instance != null)
+            {
+                instance.OnStop = onEnd;
+                instance.Play();
+            }
+
+            return state;
         }
 
         public void PlayMusic(string name, float fadeTime, bool oneshot = false)

@@ -35,11 +35,10 @@ namespace LibreLancer.Missions.Actions
             for (int i = 0; i < dlg.Lines.Count; i++)
             {
                 var d = dlg.Lines[i];
-                string voice = "trent_voice";
+                var voice = Act_SendComm.GetCommVoice(script, d.Source!, out var fallback);
                 int sourceId = 0;
-                if (!d.Source!.Equals("Player", StringComparison.OrdinalIgnoreCase))
+                if (!Act_SendComm.IsPlayer(d.Source!))
                 {
-                    voice = Act_SendComm.GetCommVoice(script, d.Source);
                     // A docked player, or a player before the spawn of a load, has no space world. The line then has
                     // no source ship, as Act_SendComm does (OL-0071).
                     var o = runtime.Player.Space?.World.GameWorld.GetObject(d.Source);
@@ -52,6 +51,7 @@ namespace LibreLancer.Missions.Actions
                     Source = sourceId,
                     TargetIsPlayer = d.Target!.Equals("Player", StringComparison.OrdinalIgnoreCase),
                     Voice = voice,
+                    VoiceIsFallback = fallback,
                     Hash = hash
                 };
             }
@@ -83,7 +83,7 @@ namespace LibreLancer.Missions.Actions
         public override void Invoke(MissionRuntime runtime, MissionScript script)
         {
             var netdlg = new NetDlgLine[1];
-            var voice = GetCommVoice(script, Source);
+            var voice = GetCommVoice(script, Source, out var fallback);
             var hash = FLHash.CreateID(Line);
             runtime.EnqueueLine(hash, Line);
             int sourceId = 0;
@@ -94,13 +94,25 @@ namespace LibreLancer.Missions.Actions
                 Source = sourceId,
                 TargetIsPlayer = Destination.Equals("Player", StringComparison.OrdinalIgnoreCase),
                 Voice = voice,
+                VoiceIsFallback = fallback,
                 Hash = hash
             };
             runtime.Player.RpcClient.RunMissionDialog(netdlg);
         }
 
-        internal static string GetCommVoice(MissionScript script, string source)
+        internal static bool IsPlayer(string source) => source.Equals("Player", StringComparison.OrdinalIgnoreCase);
+
+        // The voice of a comm line of the speaker. The player talks with the player voice, a mission ship with the
+        // voice of its NPC and a mission solar with its voice. For another speaker the engine uses trent_voice, and
+        // fallback is true, because retail finds a voice that the engine does not find (OL-0090).
+        internal static string GetCommVoice(MissionScript script, string source, out bool fallback)
         {
+            fallback = false;
+            if (IsPlayer(source))
+            {
+                return "trent_voice";
+            }
+
             if (script.Ships.TryGetValue(source, out var ship) &&
                 !string.IsNullOrWhiteSpace(ship.NPC?.Voice))
             {
@@ -114,6 +126,7 @@ namespace LibreLancer.Missions.Actions
             }
 
             FLLog.Warning("Missions", $"Could not find comm voice for '{source}', using trent_voice");
+            fallback = true;
             return "trent_voice";
         }
     }

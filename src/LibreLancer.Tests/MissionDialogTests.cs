@@ -33,7 +33,7 @@ public class MissionDialogTests
         Act_StartDialog = sample_dialog
         """;
 
-    private sealed class Client : IPacketClient
+    internal sealed class Client : IPacketClient
     {
         public List<IPacket> Sent { get; } = [];
 
@@ -48,7 +48,7 @@ public class MissionDialogTests
         }
     }
 
-    private static MissionScript Build(string text)
+    internal static MissionScript Build(string text)
     {
         var ini = new MissionIni();
         ini.ParseIni(new MemoryStream(Encoding.UTF8.GetBytes(text)), IniText.File);

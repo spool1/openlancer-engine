@@ -101,6 +101,7 @@ public partial class CGameSession
     {
         WorldTick++;
         UpdateAudio();
+        commLineEnds.Update(delta, paused);
 
         while (gameplayActions.TryDequeue(out var act))
             act();
@@ -1043,26 +1044,28 @@ public partial class CGameSession
         if (index >= lines.Length)
             return;
 
-        if (lines[index].TargetIsPlayer)
+        var line = lines[index];
+        if (line.TargetIsPlayer)
         {
-            var obj = spaceGameplay!.world.GetObject(new ObjNetId(lines[index].Source));
+            var obj = spaceGameplay!.world.GetObject(new ObjNetId(line.Source));
 
             if (obj != null)
-                spaceGameplay.OpenComm(obj, lines[index].Voice!);
+                spaceGameplay.OpenComm(obj, line.Voice!);
         }
 
-        Game.Sound.PlayVoiceLine(lines[index].Voice!, lines[index].Hash, () =>
+        void End() => RunSync(() =>
         {
-            RunSync(() =>
-            {
-                RpcServer.LineSpoken(lines[index].Hash);
+            RpcServer.LineSpoken(line.Hash);
 
-                if (lines[index].TargetIsPlayer)
-                    spaceGameplay!.ClearComm();
+            if (line.TargetIsPlayer)
+                spaceGameplay!.ClearComm();
 
-                RunDialog(lines, index + 1);
-            });
+            RunDialog(lines, index + 1);
         });
+
+        // OL-0090: the line ends as in retail. CommLineEnds holds the rules.
+        var state = Game.Sound.PlayCommLine(line.Voice!, line.Hash, End);
+        commLineEnds.Start(state, line.VoiceIsFallback, line.Voice!, line.Hash, End);
     }
 
     public static UIInventoryItem FromNetCargo(NetCargo item)
