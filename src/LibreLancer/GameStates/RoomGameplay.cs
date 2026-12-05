@@ -1164,40 +1164,40 @@ namespace LibreLancer
             // The RTC can become active after the room was built, for example when a mission trigger adds it as the
             // player enters the room. Its story NPCs go to its reserved spots, so the ambient NPCs leave them first.
             RemoveAmbientNpcs(ct.Reserves.SelectMany(reserve => reserve.Spot));
-            int position = 0;
-            int i = 0;
+            var placements = StoryCharPlacements.Place(
+                ct.RefPath,
+                ct.Chars,
+                ct.Reserves.SelectMany(reserve => reserve.Spot),
+                spot => scene?.GetObject(spot) != null,
+                npc => Game.GameData.Items.Costumes.Get(Game.GameData.GetCostumeForNPC(npc)));
 
-            foreach (var npc in ct.Chars)
+            for (var i = 0; i < placements.Count; i++)
             {
-                var obj = new GameObject() { Nickname = npc.Actor };
-                var costumeName = Game.GameData.GetCostumeForNPC(npc.Npc!)!;
-                var costume = Game.GameData.Items.Costumes.Get(costumeName)!;
-                string spot = npc.Spot!;
-
-                if (string.IsNullOrEmpty(spot))
-                {
-                    spot = ct.Reserves[0].Spot[position++];
-                }
-
+                var placement = placements[i];
+                var costume = placement.Costume;
+                // A [Char] without a fidget plays no fidget.
+                var fidget = string.IsNullOrEmpty(placement.Fidget)
+                    ? null
+                    : session.Game.GameData.Items.ResolveThn(placement.Fidget);
                 var thnObj = ThnRoomHandler.AddNpc(
                     scene,
                     Game.ResourceManager,
                     Game.GameData.GetCharacterAnimations(),
-                    npc.Actor!,
-                    spot,
+                    placement.Actor,
+                    placement.Spot,
                     null, // Story npcs don't have generic voices assigned
                     costume.Head,
                     costume.Body,
                     costume.RightHand,
                     costume.LeftHand,
                     costume.Accessory,
-                    session.Game.GameData.Items.ResolveThn(npc.Fidget)
+                    fidget
                 );
+                // The player clicks the first [Char] that the room shows.
                 if (i == 0)
                 {
-                    hotspots.Add(new RTCHotspot(thnObj, ct, npc.Npc!));
+                    hotspots.Add(new RTCHotspot(thnObj, ct, placement.Npc));
                 }
-                i++;
             }
         }
 
