@@ -80,7 +80,10 @@ public class RetailData
         var part = bodyparts.FindBodypart(nickname);
         return part?.Mesh == null
             ? null
-            : new Data.GameData.Bodypart { Nickname = part.Nickname, Path = ini.DataPath + part.Mesh, Sex = part.Sex };
+            : new Data.GameData.Bodypart
+            {
+                Nickname = part.Nickname, Path = ini.DataPath + part.Mesh, Sex = part.Sex, IsHead = part.IsHead
+            };
     }
 
     // Makes the skeleton of a costume, as ThnScriptInstance does for a DEFORMABLE entity.

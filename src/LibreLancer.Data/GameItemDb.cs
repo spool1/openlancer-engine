@@ -952,6 +952,7 @@ public class GameItemDb
             b.CRC = FLHash.CreateID(b.Nickname);
             b.Path = DataPath(p.Mesh ?? "");
             b.Sex = p.Sex;
+            b.IsHead = p.IsHead;
             Bodyparts.Add(b);
         }
 

@@ -17,4 +17,5 @@ public partial class Bodypart
     [Entry("mesh")]
     public string? Mesh;
     public FLGender Sex;
+    public bool IsHead;
 }

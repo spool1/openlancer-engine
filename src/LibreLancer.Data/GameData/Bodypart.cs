@@ -6,4 +6,5 @@ public class Bodypart : IdentifiableItem
 {
     public FLGender Sex;
     public string? Path;
+    public bool IsHead;
 }

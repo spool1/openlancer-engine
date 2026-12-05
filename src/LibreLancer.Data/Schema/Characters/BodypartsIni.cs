@@ -58,6 +58,7 @@ public class BodypartsIni
                     if (Bodypart.TryParse(s, out var bp))
                     {
                         bp.Sex = currentSkeletonSex;
+                        bp.IsHead = s.Name.Equals("head", StringComparison.OrdinalIgnoreCase);
                         Bodyparts.Add(bp);
                     }
                     break;
