@@ -155,6 +155,18 @@ public class LRUCache<Key, Value>(int capacity, Func<Key, Value> load)
 
     public IEnumerable<Value> AllValues => loadedValues.Values;
 
+    // Disposes and removes each loaded value (OL-0092). The next Get of a key loads its value again.
+    public void Clear()
+    {
+        foreach (var value in loadedValues.Values)
+        {
+            value.Dispose();
+        }
+
+        loadedValues.Clear();
+        lruHead = lruTail = null;
+    }
+
     private class LruPtr
     {
         public LruPtr? Next;

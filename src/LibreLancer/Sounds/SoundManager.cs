@@ -3,16 +3,13 @@
 // LICENSE, which is part of this source code package
 
 using System;
-using System.Collections.Concurrent;
 using System.IO;
 using System.Numerics;
-using System.Threading;
 using System.Threading.Tasks;
 using LibreLancer.Client;
 using LibreLancer.Data;
 using LibreLancer.Data.Schema.Audio;
 using LibreLancer.Media;
-using LibreLancer.Utf.Audio;
 
 namespace LibreLancer.Sounds
 {
@@ -20,20 +17,7 @@ namespace LibreLancer.Sounds
     {
         private record SoundKey(string Nickname, string? Voice, uint Hash);
 
-        private class LazyConcurrentDictionary<TKey, TValue> where TKey : notnull
-        {
-            private readonly ConcurrentDictionary<TKey, Lazy<TValue>> concurrentDictionary = new();
-
-            public TValue GetOrAdd(TKey key, Func<TKey, TValue> valueFactory)
-            {
-                var lazyResult = concurrentDictionary.GetOrAdd(key,
-                    k => new Lazy<TValue>(() => valueFactory(k), LazyThreadSafetyMode.ExecutionAndPublication));
-
-                return lazyResult.Value;
-            }
-        }
-
-        private LazyConcurrentDictionary<string, VoiceUtf> voiceUtfs = new();
+        private readonly VoiceBanks voiceBanks = new();
 
         static AudioEntry NullEntry(string nickname) => new ()
         {
@@ -84,6 +68,21 @@ namespace LibreLancer.Sounds
         public void SetGameData(GameDataManager data)
         {
             this.data = data;
+        }
+
+        // Forgets the sounds and the voice banks that the manager loaded (OL-0092). It stops the sounds that play,
+        // because their data goes. The next play reads the files again. Call it after a reload of the game data, so
+        // that a new or changed line plays its new audio.
+        public void UnloadSounds()
+        {
+            if (isDisposed)
+            {
+                throw new ObjectDisposedException(nameof(SoundManager));
+            }
+
+            audio.StopAllSfx();
+            soundCache.Clear();
+            voiceBanks.Clear();
         }
 
         private Vector3 listenerPosition = Vector3.Zero;
@@ -226,11 +225,11 @@ namespace LibreLancer.Sounds
                 return new LoadedSound() { Entry = NullEntry($"{voice}.0x{hash:X}") };
             }
 
-            var v = voiceUtfs.GetOrAdd(path, (s) => new VoiceUtf(s, data.VFS.Open(path)));
+            var file = voiceBanks.Leaf(data.VFS, path, hash);
 
             var loaded = new LoadedSound();
 
-            if (v.AudioFiles.TryGetValue(hash, out var file))
+            if (file != null)
             {
                 loaded.Entry = new AudioEntry()
                 {
