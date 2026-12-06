@@ -38,26 +38,25 @@ namespace LibreLancer.Missions.Actions
             {
                 var d = dlg.Lines[i];
                 var voice = Act_SendComm.GetCommVoice(script, d.Source!, out var fallback);
-                int sourceId = 0;
-                if (!Act_SendComm.IsPlayer(d.Source!))
-                {
-                    // A docked player, or a player before the spawn of a load, has no space world. The line then has
-                    // no source ship, as Act_SendComm does (OL-0071).
-                    var o = runtime.Player.Space?.World.GameWorld.GetObject(d.Source);
-                    sourceId = o?.NetID ?? 0;
-                }
-
                 var hash = FLHash.CreateID(d.Line!);
                 runtime.EnqueueLine(hash, d.Line!);
                 netdlg[i] = new NetDlgLine() {
-                    Source = sourceId,
                     TargetIsPlayer = d.Target!.Equals("Player", StringComparison.OrdinalIgnoreCase),
                     Voice = voice,
                     VoiceIsFallback = fallback,
                     Hash = hash
                 };
             }
-            runtime.Player.RpcClient.RunMissionDialog(netdlg);
+
+            Act_SendComm.SendLines(runtime, () =>
+            {
+                for (int i = 0; i < netdlg.Length; i++)
+                {
+                    var source = dlg.Lines[i].Source!;
+                    netdlg[i].Source = Act_SendComm.IsPlayer(source) ? 0 : Act_SendComm.SourceId(runtime, source);
+                }
+                return netdlg;
+            });
         }
     }
 
@@ -122,19 +121,39 @@ namespace LibreLancer.Missions.Actions
             var voice = VoiceOf(script, name => runtime.Player.Game.GameData.Items.Bodyparts.Get(name), out var fallback);
             var hash = FLHash.CreateID(Line);
             runtime.EnqueueLine(hash, Line);
-            int sourceId = 0;
-            var o = runtime.Player.Space?.World.GameWorld.GetObject(Source);
-            sourceId = o?.NetID ?? 0;
             netdlg[0] = new NetDlgLine()
             {
-                Source = sourceId,
                 TargetIsPlayer = Destination.Equals("Player", StringComparison.OrdinalIgnoreCase),
                 Voice = voice,
                 VoiceIsFallback = fallback,
                 Hash = hash
             };
-            runtime.Player.RpcClient.RunMissionDialog(netdlg);
+            SendLines(runtime, () =>
+            {
+                netdlg[0].Source = SourceId(runtime, Source);
+                return netdlg;
+            });
         }
+
+        // Sends comm lines to the client. Retail runs the actions of a trigger in order, and a spawn action makes its
+        // ship at once. So a comm line finds a ship that an earlier action of its trigger spawned. The engine queues
+        // each spawn as a world action. So in space, the comm actions also queue their send as a world action, and
+        // they find the source ship after the spawns (OL-0095). A docked player, or a player before the spawn of a
+        // load, has no space world. The lines then go out at once, with no source ship (OL-0071).
+        internal static void SendLines(MissionRuntime runtime, Func<NetDlgLine[]> lines)
+        {
+            if (runtime.Player.Space == null)
+            {
+                runtime.Player.RpcClient.RunMissionDialog(lines());
+                return;
+            }
+
+            runtime.Player.MissionWorldAction(() => runtime.Player.RpcClient.RunMissionDialog(lines()));
+        }
+
+        // The net ID of the object with the name in the space world of the player, or 0.
+        internal static int SourceId(MissionRuntime runtime, string name) =>
+            runtime.Player.Space?.World.GameWorld.GetObject(name)?.NetID ?? 0;
 
         // The voice that the line plays with: its own voice value (see OwnVoice), else the voice of the sender.
         internal string VoiceOf(MissionScript script, Func<string, Bodypart?> findBodypart, out bool fallback)
@@ -231,7 +250,8 @@ namespace LibreLancer.Missions.Actions
         {
             var hash = FLHash.CreateID(Line);
             runtime.EnqueueLine(hash, Line);
-            runtime.Player.RpcClient.RunMissionDialog([
+            // The same send as the other comm actions, so that the lines of a trigger reach the client in order.
+            Act_SendComm.SendLines(runtime, () => [
                 new NetDlgLine()
             {
                 Source = 0,
