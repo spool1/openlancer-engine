@@ -75,6 +75,8 @@ namespace LibreLancer.Thn.Events
                 return;
             }
 
+            if (instance.NotMade(obj)) return;
+
             if (obj.Object is not { RenderComponent: CharacterRenderer ch })
             {
                 FLLog.Error("Thn", $"StartIK: Entity {Targets[0]} is not deformable");

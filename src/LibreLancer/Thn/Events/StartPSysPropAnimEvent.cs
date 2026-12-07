@@ -39,6 +39,8 @@ namespace LibreLancer.Thn.Events
                 return;
             }
 
+            if (instance.NotMade(obj)) return;
+
             if (Duration <= float.Epsilon)
             {
                 if (obj.Engine != null)

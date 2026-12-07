@@ -55,6 +55,18 @@ namespace LibreLancer.Thn
             processors.Add(ev);
         }
 
+        // Retail plays a mission script in space without an object factory. It binds only the camera and the
+        // main_object entity, so it makes no sound, no effect and no character there.
+        private static bool NotMadeInSpace(EntityTypes type) =>
+            type is EntityTypes.Sound or EntityTypes.PSys or EntityTypes.Deformable;
+
+        /// <summary>
+        /// True when the cutscene made no object for the entity of <paramref name="obj"/>, because the script plays in
+        /// space (<see cref="Thn.Cutscene.InSpace"/>). An event of such an entity does nothing and writes no log line.
+        /// </summary>
+        internal bool NotMade(ThnSceneObject obj) =>
+            Cutscene is { InSpace: true } && obj.Entity != null && NotMadeInSpace(obj.Entity.Type);
+
         private bool CheckObject(ThnEntity e, object? sub, EntityTypes type, string templateName)
         {
             return sub != null && type == e.Type && e.Template.Equals(templateName, StringComparison.OrdinalIgnoreCase);
@@ -110,7 +122,11 @@ namespace LibreLancer.Thn
                 var resman = Cutscene.ResourceManager;
                 var gameData = Cutscene.GameData;
 
-                if (spawnObjects && kv.Value.Type == EntityTypes.Compound)
+                if (Cutscene.InSpace && NotMadeInSpace(kv.Value.Type))
+                {
+                    // The entity stays a plain scene object, so its attachments find it and its events do nothing.
+                }
+                else if (spawnObjects && kv.Value.Type == EntityTypes.Compound)
                 {
                     bool getHpMount = false;
                     // Fetch model

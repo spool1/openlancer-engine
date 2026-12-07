@@ -34,6 +34,13 @@ public class Cutscene : IDisposable
     public SoundManager? SoundManager => soundManager;
     public bool Running => running;
 
+    /// <summary>
+    /// True for a mission cutscene in space (<c>Act_CallThorn</c>). Retail plays such a script without an object
+    /// factory. It binds only the camera and the <c>main_object</c> entity, so it makes no sound, no effect and no
+    /// character. A room cutscene and its layers still make them.
+    /// </summary>
+    public bool InSpace { get; private set; }
+
     public double CurrentTime => currentTime;
 
     // Private variables
@@ -99,18 +106,35 @@ public class Cutscene : IDisposable
         scriptContext = context;
     }
 
+    /// <summary>
+    /// Plays a mission script in space, in the world of the game. See <see cref="InSpace"/>.
+    /// </summary>
     public Cutscene(ThnScriptContext context, SpaceGameplay gameplay)
+        : this(context, gameplay.FlGame.GameData, gameplay.FlGame.ResourceManager, gameplay.FlGame.Sound,
+            gameplay.FlGame.RenderContext.CurrentViewport, gameplay.FlGame)
     {
-        game = gameplay.FlGame;
-        gameData = gameplay.FlGame.GameData;
-        World = gameplay.world;
+        PlayInSpace(gameplay.world);
+    }
+
+    /// <summary>
+    /// Makes a cutscene of a mission in space from its parts, as the constructor for <see cref="SpaceGameplay"/>
+    /// does. The tests use it, because they cannot start the space game.
+    /// </summary>
+    internal static Cutscene ForSpace(ThnScriptContext context, GameWorld world, GameDataManager data,
+        GameResourceManager resources, SoundManager? sound, Rectangle viewport, Game game)
+    {
+        var cutscene = new Cutscene(context, data, resources, sound, viewport, game);
+        cutscene.PlayInSpace(world);
+        return cutscene;
+    }
+
+    private void PlayInSpace(GameWorld world)
+    {
+        World = world;
         ownsWorld = false;
         // Space THNs reference mission objects already present in the shared world.
         spawnObjects = false;
-        camera = new ThnCamera(gameplay.FlGame.RenderContext.CurrentViewport);
-        resourceManager = gameplay.FlGame.ResourceManager;
-        soundManager = gameplay.FlGame.Sound;
-        scriptContext = context;
+        InSpace = true;
     }
 
     public Cutscene(ThnScriptContext context, GameDataManager gameData, GameResourceManager resources,

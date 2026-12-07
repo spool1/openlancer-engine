@@ -23,6 +23,8 @@ namespace LibreLancer.Thn.Events
                 return;
             }
 
+            if (instance.NotMade(obj)) return;
+
             if (obj.Engine != null)
             {
                 obj.Engine.Active = true;

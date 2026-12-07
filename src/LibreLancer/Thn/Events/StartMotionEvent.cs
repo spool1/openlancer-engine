@@ -60,6 +60,8 @@ namespace LibreLancer.Thn.Events
                 return;
             }
 
+            if (instance.NotMade(obj)) return;
+
             if (obj.Object is { AnimationComponent: not null }) // Check if object has Cmp animation
             {
                 obj.Object.AnimationComponent.StartAnimation(Animation, Loop, StartTime, TimeScale, Duration,

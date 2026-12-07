@@ -37,6 +37,8 @@ namespace LibreLancer.Thn.Events
                 return;
             }
 
+            if (instance.NotMade(obj)) return;
+
             if (obj.Object is not { RenderComponent: CharacterRenderer })
             {
                 FLLog.Error("Thn", $"FloorHeightAnim: Entity {Targets[0]} is not deformable");

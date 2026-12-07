@@ -64,6 +64,8 @@ namespace LibreLancer.Thn.Events
                 FLLog.Error("Thn", $"Entity {Targets[0]} does not exist");
                 return;
             }
+
+            if (instance.NotMade(obj)) return;
             if (obj.Sound == null)
             {
                 FLLog.Error("Thn", $"Entity {Targets[0]} is not a sound");
