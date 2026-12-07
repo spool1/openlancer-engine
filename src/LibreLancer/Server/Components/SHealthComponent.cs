@@ -21,6 +21,15 @@ namespace LibreLancer.Server.Components
 
         public bool InfiniteHealth { get; set; }
 
+        /// <summary>
+        /// True while a mission cutscene plays in space, from <c>Act_CallThorn</c> to <c>Act_RevertCam</c>. Retail
+        /// then keeps the hull of the player ship from all loss. This flag is apart from <see cref="Invulnerable"/>,
+        /// so <c>Act_RevertCam</c> does not change an <c>Act_Invulnerable</c> of the mission.
+        /// </summary>
+        public bool CutsceneInvincible { get; set; }
+
+        private bool NoHullLoss => InfiniteHealth || CutsceneInvincible;
+
         public SHealthComponent(GameObject parent) : base(parent)
         {
         }
@@ -132,7 +141,7 @@ namespace LibreLancer.Server.Components
         {
             HandleChildHullDamage(hullDamage, attacker, child, world);
 
-            if (InfiniteHealth)
+            if (NoHullLoss)
             {
                 return;
             }
@@ -237,7 +246,7 @@ namespace LibreLancer.Server.Components
             if (hitObject is RigidModelPart modelPart &&
                 model?.TryGetCollisionGroup(modelPart, out var collisionGroup) == true)
             {
-                if (InfiniteHealth)
+                if (NoHullLoss)
                 {
                     return null;
                 }

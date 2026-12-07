@@ -909,6 +909,8 @@ namespace LibreLancer.Missions.Actions
         public override void Invoke(MissionRuntime runtime, MissionScript script)
         {
             runtime.Player.RpcClient.CallThorn(null, default);
+            // A world action, so that it comes after the Act_CallThorn of the same tick.
+            runtime.Player.MissionWorldAction(() => Act_CallThorn.ProtectPlayer(runtime, false));
         }
     }
 
@@ -956,7 +958,22 @@ namespace LibreLancer.Missions.Actions
 
                 FLLog.Info("Server", $"Calling Thorn {Thorn} with mainObject `{mainObject}`");
                 runtime.Player.RpcClient.CallThorn(Thorn, mainObject);
+                ProtectPlayer(runtime, true);
             });
+        }
+
+        /// <summary>
+        /// Retail keeps the hull of the player ship from all loss from <c>Act_CallThorn</c> until
+        /// <c>Act_RevertCam</c>. Call it in a world action of the mission, because the player ship is in space then.
+        /// </summary>
+        internal static void ProtectPlayer(MissionRuntime runtime, bool on)
+        {
+            // The server world gives the player ship the nickname Player for the mission script.
+            var ship = runtime.Player.Space!.World.GameWorld.GetObject("Player");
+            if (ship != null && ship.TryGetComponent<SHealthComponent>(out var health))
+            {
+                health.CutsceneInvincible = on;
+            }
         }
     }
 }
