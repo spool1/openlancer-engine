@@ -588,8 +588,7 @@ public partial class CGameSession
         {
             if (thorn == null)
             {
-                spaceGameplay?.Thn?.Dispose();
-                spaceGameplay?.Thn = null;
+                spaceGameplay?.Thn.Stop();
             }
             else
             {
@@ -607,9 +606,7 @@ public partial class CGameSession
                     mo = spaceGameplay!.player;
                 }
 
-                spaceGameplay!.Thn?.Dispose();
-                spaceGameplay.Thn = new Cutscene(new ThnScriptContext(null) { MainObject = mo }, spaceGameplay);
-                spaceGameplay.Thn.BeginScene(thn);
+                spaceGameplay!.Thn.Play(new Cutscene(new ThnScriptContext(null) { MainObject = mo }, spaceGameplay), thn);
             }
         });
     }

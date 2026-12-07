@@ -72,7 +72,8 @@ namespace LibreLancer
         private TradelaneEquipment? activeTradelaneEquipment;
         private ParticleEffectRenderer? tradelaneTravelRenderer;
         private SoundInstance? tradelaneTravelSound;
-        public Cutscene? Thn;
+        /// <summary>The mission cutscene in space, from <c>Act_CallThorn</c> to <c>Act_RevertCam</c>.</summary>
+        public readonly SpaceCutsceneView Thn = new();
 
         private bool pausemenu = false;
         private bool paused = false;
@@ -946,9 +947,9 @@ namespace LibreLancer
 
         private ICamera GetCurrentCamera()
         {
-            if (Thn != null && Thn.Running)
+            if (Thn.ScriptCamera is { } script)
             {
-                return Thn.CameraHandle;
+                return script;
             }
             else if (UseDockCamera())
             {
@@ -1142,7 +1143,8 @@ namespace LibreLancer
             _chaseCamera.Viewport = Game.RenderContext.CurrentViewport;
             _turretViewCamera.Viewport = Game.RenderContext.CurrentViewport;
 
-            if (!IsSpecialCamera())
+            // Retail gives the view back at the end of a space cutscene, but the player waits for Act_RevertCam.
+            if (!IsSpecialCamera() && !Thn.LocksPlayer)
             {
                 ProcessInput(delta);
             }
@@ -1170,18 +1172,15 @@ namespace LibreLancer
             _turretViewCamera.Update(delta);
             _chaseCamera.Update(delta);
 
-            if (Thn is not
-                {
-                    Running: true
-                }) // HACK: Cutscene also updates the listener so we don't do it if one is running
+            if (!Thn.ShowsScript) // HACK: Cutscene also updates the listener so we don't do it if one is running
             {
                 Game.Sound.UpdateListener(delta, _chaseCamera.Position, _chaseCamera.CameraForward,
                     _chaseCamera.CameraUp);
             }
             else
             {
-                Thn.Update(paused ? 0 : delta);
-                ((ThnCamera)Thn.CameraHandle).DefaultZ(); // using Thn Z here is just asking for trouble
+                Thn.Cutscene!.Update(paused ? 0 : delta);
+                ((ThnCamera)Thn.Cutscene.CameraHandle).DefaultZ(); // using Thn Z here is just asking for trouble
             }
         }
 
@@ -1968,7 +1967,7 @@ namespace LibreLancer
                 return;
             }
 
-            if (Thn is { Running: true })
+            if (Thn.ShowsScript)
             {
                 // Viewport FOV calculations unaffected by letterboxing
                 Game.RenderContext.ClearColor = Color4.Black;
@@ -1980,7 +1979,7 @@ namespace LibreLancer
                 vp.Y = (int)(vp.Y + (diff / 2));
                 vp.Height = (int)(vp.Height - (diff));
                 Game.RenderContext.PushViewport(vp.X, vp.Y, vp.Width, vp.Height);
-                Thn.UpdateViewport(Game.RenderContext.CurrentViewport, (float)Game.Width / Game.Height);
+                Thn.Cutscene!.UpdateViewport(Game.RenderContext.CurrentViewport, (float)Game.Width / Game.Height);
             }
 
             if (Selection.Selected?.Model != null)
@@ -2106,7 +2105,7 @@ namespace LibreLancer
                 ui.Visible = false;
             }
 
-            if (Thn is { Running: true })
+            if (Thn.ShowsScript)
             {
                 Game.RenderContext.PopViewport();
             }
