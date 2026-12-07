@@ -22,7 +22,6 @@ using LibreLancer.Render;
 using LibreLancer.Render.Cameras;
 using LibreLancer.Resources;
 using LibreLancer.Sounds.VoiceLines;
-using LibreLancer.Thn;
 using AnmScript = LibreLancer.Utf.Anm.Script;
 using LibreLancer.World;
 using LibreLancer.World.Components;
@@ -1179,8 +1178,8 @@ namespace LibreLancer
             }
             else
             {
+                // A space cutscene uses the space lens of the game for its projection and frustum (OL-0099).
                 Thn.Cutscene!.Update(paused ? 0 : delta);
-                ((ThnCamera)Thn.Cutscene.CameraHandle).DefaultZ(); // using Thn Z here is just asking for trouble
             }
         }
 

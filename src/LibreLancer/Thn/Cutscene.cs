@@ -135,6 +135,8 @@ public class Cutscene : IDisposable
         // Space THNs reference mission objects already present in the shared world.
         spawnObjects = false;
         InSpace = true;
+        // Retail takes only the pose of the THN camera in space. The view uses the lens of the space camera of the game.
+        camera.Lens = ThnLens.Space;
     }
 
     public Cutscene(ThnScriptContext context, GameDataManager gameData, GameResourceManager resources,

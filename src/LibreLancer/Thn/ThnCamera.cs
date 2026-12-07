@@ -30,6 +30,13 @@ namespace LibreLancer.Thn
 
         private float screenAspect = 1f;
 
+        /// <summary>
+        /// The lens that replaces the field of view and the planes of the CAMERA entity, or null for the lens of the
+        /// entity. <see cref="Update"/> uses it for the projection and the frustum. A mission cutscene in space uses
+        /// <see cref="ThnLens.Space"/> (OL-0099). <see cref="DefaultZ"/> does not read it.
+        /// </summary>
+        public ThnLens? Lens { get; set; }
+
 		public ThnCamera(Rectangle vp)
 		{
 			viewport = vp;
@@ -68,7 +75,7 @@ namespace LibreLancer.Thn
         private void CalcCameraProps(out float fovV, out float aspectRatio)
         {
             float viewportRatio = (float) viewport.Width / (float) viewport.Height;
-            float fovh = Object!.Camera!.FovH;
+            float fovh = Lens?.FovH ?? Object!.Camera!.FovH;
             aspectRatio = viewportRatio;
             fovh = FOVUtil.CalcFovx(fovh, screenAspect);
             fovV = FOVUtil.FovVRad(fovh * 2f, viewportRatio);
@@ -79,9 +86,11 @@ namespace LibreLancer.Thn
             CalcCameraProps(out float fovv, out float aspectRatio);
             // TODO: Tweak clip plane some more - isn't quite right
 			// NOTE: near clip plane can't be too small or it causes z-fighting
-			projection = Matrix4x4.CreatePerspectiveFieldOfView(fovv, aspectRatio, Object!.Camera!.Znear, Object.Camera.Zfar);
+            var znear = Lens?.Znear ?? Object!.Camera!.Znear;
+            var zfar = Lens?.Zfar ?? Object!.Camera!.Zfar;
+			projection = Matrix4x4.CreatePerspectiveFieldOfView(fovv, aspectRatio, znear, zfar);
             ogProjection = projection;
-            view = new Transform3D(Object.Translate, Object.Rotate).Inverse().Matrix();
+            view = new Transform3D(Object!.Translate, Object.Rotate).Inverse().Matrix();
             // var transform = Object.Rotate * Matrix4x4.CreateTranslation(Object.Translate);
             // Matrix4x4.Invert(transform, out view);
 			viewProjection = view * projection;
