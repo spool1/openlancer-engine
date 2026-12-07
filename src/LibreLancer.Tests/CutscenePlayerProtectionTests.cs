@@ -15,12 +15,14 @@ namespace LibreLancer.Tests;
 public class CutscenePlayerProtectionTests
 {
     // A player in a space world with a ship of 100 hull points. The actions read only the game world of that space
-    // world, so the server world has no star system.
-    private sealed class Space : IDisposable
+    // world, so the server world has no star system. CallThornAnchorTests uses it too.
+    internal sealed class Space : IDisposable
     {
         private readonly GameWorld world = new(null, null, null, null, initPhys: false);
 
         private readonly MissionScript script = MissionDialogTests.Build("");
+
+        public MissionDialogTests.Client Client { get; } = new();
 
         public MissionRuntime Runtime { get; }
 
@@ -30,7 +32,7 @@ public class CutscenePlayerProtectionTests
         {
             var server = (ServerWorld)RuntimeHelpers.GetUninitializedObject(typeof(ServerWorld));
             server.GameWorld = world;
-            var player = new Player(new MissionDialogTests.Client(), null!, Guid.Empty, default);
+            var player = new Player(Client, null!, Guid.Empty, default);
             player.Space = new SpacePlayer(server, player);
             Runtime = new MissionRuntime(script, player, []);
             // The server world gives the player ship this nickname for the mission script.
@@ -39,6 +41,9 @@ public class CutscenePlayerProtectionTests
             ship.AddComponent(Health);
             world.AddObject(ship);
         }
+
+        // Adds a mission object to the space world.
+        public void Add(GameObject obj) => world.AddObject(obj);
 
         // Runs the action and then the queued world actions, as the server does in one tick.
         public void Run(ScriptedAction action)

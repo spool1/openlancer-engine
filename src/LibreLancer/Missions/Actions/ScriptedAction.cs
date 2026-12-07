@@ -919,6 +919,9 @@ namespace LibreLancer.Missions.Actions
         public string Thorn = string.Empty;
         public string? MainObject = string.Empty;
 
+        // True for the form "path, x, y, z". Retail plays that form on the player.
+        private readonly bool positionForm;
+
         public Act_CallThorn()
         {
         }
@@ -929,6 +932,7 @@ namespace LibreLancer.Missions.Actions
             Thorn = act.Entry[0].ToString();
             if (act.Entry.Count > 1)
                 MainObject = act.Entry[1].ToString();
+            positionForm = act.Entry.Count > 2;
         }
 
         public override void Write(IniBuilder.IniSectionBuilder section)
@@ -950,10 +954,21 @@ namespace LibreLancer.Missions.Actions
             {
                 ObjNetId mainObject = default;
 
-                if (MainObject != null)
+                // A line with no anchor or with the position form plays on the player.
+                if (!positionForm && !string.IsNullOrEmpty(MainObject))
                 {
-                    var gameObj = runtime.Player.Space!.World.GameWorld.GetObject(MainObject)!;
-                    mainObject = gameObj;
+                    var anchor = runtime.Player.Space!.World.GameWorld.GetObject(MainObject);
+                    if (anchor != null)
+                    {
+                        mainObject = anchor;
+                    }
+                    else if (!MainObject.Equals("Player", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Retail plays no cutscene and does not protect the player when the anchor does not resolve.
+                        FLLog.Warning("Act_CallThorn",
+                            $"The anchor '{MainObject}' is not in the world. The cutscene {Thorn} does not play.");
+                        return;
+                    }
                 }
 
                 FLLog.Info("Server", $"Calling Thorn {Thorn} with mainObject `{mainObject}`");
