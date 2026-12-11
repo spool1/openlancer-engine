@@ -25,7 +25,7 @@ public class MissionObserverTests
         Cnd_Timer = 100
         """;
 
-    private sealed class Recorder : IMissionObserver
+    internal sealed class Recorder : IMissionObserver
     {
         public List<string> Changes { get; } = [];
 

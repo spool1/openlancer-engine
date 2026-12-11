@@ -22,6 +22,8 @@ public interface IServerPlayer
     void RTCMissionAccepted();
     void RTCMissionRejected();
     void Respawn();
+    // The client loaded the system of a space entry and made its ship (OL-0103).
+    void SpaceLoaded();
     [Channel(1)]
     void ChatMessage(ChatCategory category, BinaryChatMessage message);
 

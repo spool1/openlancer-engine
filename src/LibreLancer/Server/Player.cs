@@ -122,6 +122,10 @@ namespace LibreLancer.Server
 
         public void UpdateMissionRuntime(double elapsed)
         {
+            // The mission clock and the queued world actions stop while the client loads the system (OL-0103).
+            if (SpaceEntryWaits)
+                return;
+
             msnRuntime?.Update(elapsed);
 
             if (Space != null)
@@ -155,6 +159,37 @@ namespace LibreLancer.Server
                 MissionRuntime.EnteredSpace();
             }
         }
+
+        // The space entry that waits for the report of the client, or null (OL-0103).
+        private Action? spaceEntry;
+
+        /// <summary>True from the start of a space entry until the client reports that it loaded the system
+        /// (OL-0103).</summary>
+        public bool SpaceEntryWaits => Volatile.Read(ref spaceEntry) != null;
+
+        /// <summary>
+        /// Starts a space entry that waits for the report of the client (OL-0103). Retail fires the launch and
+        /// space-entry events only after the client loaded the system and made its ship. The mission clock stops during
+        /// the load. A new entry replaces an entry that still waits.
+        /// </summary>
+        /// <param name="jumpSystem">The system of a jump, or null. The entry of a jump also fires the system-entry
+        /// event.</param>
+        /// <param name="startJumpers">For a jump, starts the NPCs that jump with the player. The entry calls it after the
+        /// system-entry event of the player, so the triggers that this event starts see the NPCs enter.</param>
+        internal void WaitForSpaceLoad(string? jumpSystem = null, Action? startJumpers = null) =>
+            Volatile.Write(ref spaceEntry, () =>
+            {
+                HandleSpaceEntry();
+                if (jumpSystem != null)
+                    msnRuntime?.SystemEnter(jumpSystem, "Player");
+                startJumpers?.Invoke();
+            });
+
+        // A base entry ends the wait. The entry does not run (OL-0103).
+        private void EndSpaceEntryWait() => Volatile.Write(ref spaceEntry, null);
+
+        // The entry runs once. A second report, or a report with no entry that waits, changes nothing (OL-0103).
+        void IServerPlayer.SpaceLoaded() => Interlocked.Exchange(ref spaceEntry, null)?.Invoke();
 
         public void ShipKilledByPlayer(Ship ship)
         {
@@ -878,6 +913,7 @@ namespace LibreLancer.Server
         {
             ClearScan();
             var sys = Game.GameData.Items.Systems.Get(System);
+            WaitForSpaceLoad();
             Game.Worlds.RequestWorld(sys!, (world) =>
             {
                 Space = new SpacePlayer(world, this);
@@ -887,9 +923,6 @@ namespace LibreLancer.Server
                         Orientation, Character!.GetDestroyedParts(), world.CurrentTick);
                     var pship = world.SpawnPlayer(this, Position, Orientation);
                     world.Population.PopulateInitialAroundPlayer(pship);
-
-                    // Ensure mission runtime is properly initialized when spawning in space
-                    HandleSpaceEntry();
                 });
             }, msnPreload);
         }
@@ -922,6 +955,7 @@ namespace LibreLancer.Server
         private void PlayerEnterBase()
         {
             // load base
+            EndSpaceEntryWait();
             Space = null;
             Baseside = new BasesidePlayer(this, Game.GameData.Items.Bases.Get(Base)!);
             // The ship worth is the trade-in value at this base (OL-0080).
@@ -990,8 +1024,9 @@ namespace LibreLancer.Server
                 FLLog.Debug("Mission",
                     $"Mission script loaded: {missionIni!.Ships.Count} ships, {missionIni.Solars.Count} solars, {missionIni.NPCs.Count} NPCs");
 
-                // If we're in space, trigger mission events to restore state
-                if (Space != null)
+                // If we're in space, trigger mission events to restore state. An entry that waits for the client
+                // fires them later (OL-0103).
+                if (Space != null && !SpaceEntryWaits)
                 {
                     FLLog.Info("Mission",
                         $"Initializing mission runtime in space for mission: {Story.CurrentMission.Nickname}");
@@ -1752,6 +1787,7 @@ namespace LibreLancer.Server
             ClearScan();
             var sys = Game.GameData.Items.Systems.Get(system)!
                 ;
+            WaitForSpaceLoad(system, () => StartJumpers(target, jumpers));
             Game.Worlds.RequestWorld(sys, (world) =>
             {
                 var obj = sys.Objects.FirstOrDefault((o) =>
@@ -1785,16 +1821,21 @@ namespace LibreLancer.Server
                             Orientation, Character!.GetDestroyedParts(), world.CurrentTick);
                         var pship = world.SpawnPlayer(this, Position, Orientation);
                         world.Population.PopulateInitialAroundPlayer(pship);
-                        HandleSpaceEntry();
-                        msnRuntime?.SystemEnter(system, "Player");
                     }
                     finally
                     {
                         jumpPending = false;
                     }
                 });
-                world.DelayAction(() => { world.SpawnJumpers(target, jumpers); }, 4);
             }, msnPreload);
+        }
+
+        // Retail brings the NPCs that jump with the player into the system after the player. They enter 4 s after the
+        // space entry, not 4 s after the start of the world. So a slow load cannot make them enter first (OL-0103).
+        private void StartJumpers(string target, JumperNpc[] jumpers)
+        {
+            if (Space?.World is { } world)
+                world.DelayAction(() => world.SpawnJumpers(target, jumpers), 4);
         }
 
         public void LaunchFromBase()
@@ -1814,6 +1855,7 @@ namespace LibreLancer.Server
             ClearScan();
             var b = Game.GameData.Items.Bases.Get(Base)!;
             var sys = Game.GameData.Items.Systems.Get(b.System);
+            WaitForSpaceLoad();
             Game.Worlds.RequestWorld(sys!, (world) =>
             {
                 Space = new SpacePlayer(world, this);
@@ -1866,6 +1908,8 @@ namespace LibreLancer.Server
                         if (!sd!.TryReserveUndockIndex(out undockIndex))
                         {
                             FLLog.Warning("Server", $"Could not reserve spawn point for {undockFrom}");
+                            // The launch stops, so no entry waits (OL-0103).
+                            EndSpaceEntryWait();
                             return;
                         }
 
@@ -1873,6 +1917,7 @@ namespace LibreLancer.Server
                         {
                             sd.ReleaseUndockIndex(undockIndex);
                             FLLog.Warning("Server", $"Could not get spawn point {undockIndex} for {undockFrom}");
+                            EndSpaceEntryWait();
                             return;
                         }
                         Position = tr.Position;
@@ -1894,8 +1939,6 @@ namespace LibreLancer.Server
                         rpcClient.UndockFrom(undockFrom, undockIndex);
 
                     }
-
-                    HandleSpaceEntry();
                 });
             }, msnPreload);
         }

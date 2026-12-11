@@ -1034,6 +1034,9 @@ public partial class CGameSession
 
         while (gameplayActions.TryDequeue(out var act))
             act();
+
+        // The server holds the space entry until this report (OL-0103).
+        RpcServer.SpaceLoaded();
     }
 
     private void RunDialog(NetDlgLine[] lines, int index = 0)
