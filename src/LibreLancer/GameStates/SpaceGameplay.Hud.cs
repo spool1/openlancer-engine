@@ -749,8 +749,7 @@ partial class SpaceGameplay
                     return;
                 }
 
-                g.steering.Cruise = !g.steering.Cruise;
-                g.steering.EngineKill = false;
+                g.ToggleCruise();
                 return;
             }
 

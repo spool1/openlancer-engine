@@ -350,8 +350,7 @@ namespace LibreLancer
             switch (obj)
             {
                 case InputAction.USER_CRUISE:
-                    steering.Cruise = !steering.Cruise;
-                    steering.EngineKill = false;
+                    ToggleCruise();
                     break;
                 case InputAction.USER_MANEUVER_DOCK:
                     ManeuverSelect("Dock");
@@ -815,9 +814,22 @@ namespace LibreLancer
             ui.OnTextEntry(text);
         }
 
+        // The cruise key and the cruise button of the HUD. They do nothing during the player lock (OL-0102).
+        private void ToggleCruise()
+        {
+            if (Thn.LocksPlayer)
+            {
+                return;
+            }
+
+            steering.Cruise = !steering.Cruise;
+            steering.EngineKill = false;
+        }
+
+        // The maneuver keys and the maneuver buttons of the HUD. They do nothing during the player lock (OL-0102).
         private bool ManeuverSelect(string e)
         {
-            if (!session.IsManeuverEnabled(e))
+            if (Thn.LocksPlayer || !session.IsManeuverEnabled(e))
                 return false;
 
             switch (e)
@@ -1142,7 +1154,8 @@ namespace LibreLancer
             _chaseCamera.Viewport = Game.RenderContext.CurrentViewport;
             _turretViewCamera.Viewport = Game.RenderContext.CurrentViewport;
 
-            // Retail gives the view back at the end of a space cutscene, but the player waits for Act_RevertCam.
+            // Retail gives the flight input back with the view at the end of a space cutscene, before Act_RevertCam
+            // (OL-0102).
             if (!IsSpecialCamera() && !Thn.LocksPlayer)
             {
                 ProcessInput(delta);
@@ -1199,8 +1212,13 @@ namespace LibreLancer
                     isTurretView = !isTurretView;
                     break;
                 case InputAction.USER_MANEUVER_ENGINEKILL:
-                    steering.Cruise = false;
-                    steering.EngineKill = true;
+                    // A maneuver key does nothing during the player lock (OL-0102).
+                    if (!Thn.LocksPlayer)
+                    {
+                        steering.Cruise = false;
+                        steering.EngineKill = true;
+                    }
+
                     break;
             }
         }

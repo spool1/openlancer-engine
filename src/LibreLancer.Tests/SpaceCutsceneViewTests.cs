@@ -6,9 +6,10 @@ using Xunit;
 
 namespace LibreLancer.Tests;
 
-// The view and the player lock of a mission cutscene in space (OL-0098). Retail gives the view back to the game camera
-// when the script ends, and the player lock stays until Act_RevertCam. Before the change, the engine showed the last
-// frame of the script until Act_RevertCam, because Cutscene.Running stays true after the end.
+// The view and the player lock of a mission cutscene in space (OL-0098, OL-0102). Retail gives the view and the controls
+// back to the player when the script ends, before Act_RevertCam. Before OL-0098, the engine showed the last frame of the
+// script until Act_RevertCam, because Cutscene.Running stays true after the end. Before OL-0102, the lock stayed until
+// Act_RevertCam.
 public class SpaceCutsceneViewTests
 {
     // A script of 1 s with a CAMERA, because each update reads the camera.
@@ -28,7 +29,7 @@ public class SpaceCutsceneViewTests
         new GameWorld(null, null, null, null, false), null!, null!, null, new Rectangle(0, 0, 1, 1), null!);
 
     [Fact]
-    public void TheGameCameraComesBackAtTheEndOfTheScriptAndTheLockStays()
+    public void TheGameCameraAndTheControlsComeBackAtTheEndOfTheScript()
     {
         var view = new SpaceCutsceneView();
         var cutscene = Space();
@@ -44,10 +45,10 @@ public class SpaceCutsceneViewTests
 
         Assert.False(view.ShowsScript);
         Assert.Null(view.ScriptCamera);
-        Assert.True(view.LocksPlayer);
+        Assert.False(view.LocksPlayer);
         Assert.Same(cutscene, view.Cutscene);
 
-        // Act_RevertCam frees the player.
+        // Act_RevertCam stops the cutscene.
         view.Stop();
         Assert.False(view.LocksPlayer);
         Assert.Null(view.Cutscene);

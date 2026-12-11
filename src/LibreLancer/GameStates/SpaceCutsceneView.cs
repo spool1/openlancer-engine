@@ -7,9 +7,10 @@ using LibreLancer.Thn;
 namespace LibreLancer;
 
 /// <summary>
-/// The view and the player lock of a mission cutscene in space (OL-0098). Retail gives the view back to the game
-/// camera when the script ends. The player lock stays until <c>Act_RevertCam</c>. <see cref="Cutscene.Running"/>
-/// stays true after the end, so this part listens for <see cref="Cutscene.ScriptFinished"/>.
+/// The view and the player lock of a mission cutscene in space (OL-0098, OL-0102). Retail gives the view and the
+/// controls back to the player when the script ends. <c>Act_RevertCam</c> cuts a script that still runs. On the
+/// server, it also ends the protection of the player ship (OL-0097). <see cref="Cutscene.Running"/> stays true after
+/// the end, so this part listens for <see cref="Cutscene.ScriptFinished"/>.
 /// </summary>
 public sealed class SpaceCutsceneView
 {
@@ -25,8 +26,11 @@ public sealed class SpaceCutsceneView
     /// <summary>The camera of the script while the script runs, else null.</summary>
     public ICamera? ScriptCamera => ShowsScript ? cutscene!.CameraHandle : null;
 
-    /// <summary>True from <see cref="Play"/> until <see cref="Stop"/>. The player cannot fly the ship then.</summary>
-    public bool LocksPlayer => cutscene != null;
+    /// <summary>
+    /// True while the script runs. The flight input, the maneuver keys and the maneuver buttons of the HUD then do
+    /// nothing. Retail ignores them while the letterbox shows, and gives them back with the view (OL-0102).
+    /// </summary>
+    public bool LocksPlayer => ShowsScript;
 
     /// <summary>Stops the cutscene before it, and starts the script.</summary>
     public void Play(Cutscene next, ThnScript script)
@@ -38,7 +42,7 @@ public sealed class SpaceCutsceneView
         next.BeginScene(script);
     }
 
-    /// <summary>Stops the cutscene and frees the player, for <c>Act_RevertCam</c>.</summary>
+    /// <summary>Stops the cutscene, for <c>Act_RevertCam</c>.</summary>
     public void Stop()
     {
         if (cutscene == null)
