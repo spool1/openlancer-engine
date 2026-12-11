@@ -33,7 +33,8 @@ namespace LibreLancer.Thn
         /// <summary>
         /// The lens that replaces the field of view and the planes of the CAMERA entity, or null for the lens of the
         /// entity. <see cref="Update"/> uses it for the projection and the frustum. A mission cutscene in space uses
-        /// <see cref="ThnLens.Space"/> (OL-0099). <see cref="DefaultZ"/> does not read it.
+        /// <see cref="ThnLens.Space"/> (OL-0099). <see cref="DefaultZ"/> uses only its field of view, through
+        /// <c>CalcCameraProps</c>, with fixed near and far planes for the starsphere pass.
         /// </summary>
         public ThnLens? Lens { get; set; }
 
